@@ -6,8 +6,8 @@ home screen, touch, GPU, Wi-Fi, Bluetooth, sound and the front camera.
 **Only for the Galaxy S8+ (SM-G955F).** Do not flash it on any other phone.
 
 - **Full S8+ page (what works, limits, how it is built):** [devices/dream2lte/README.md](devices/dream2lte/README.md)
-- **Not a ready-made download.** You need your own iPhone X iOS 16.5 IPSW and your own phone's firmware; nothing of Apple's
-  or Samsung's firmware is in here. This published tree has not been built and flashed in exactly this form yet.
+- **Not a ready-made download.** You need your own iPhone X iOS 16.5 IPSW. Samsung's Wi-Fi and sensor firmware is
+  downloaded for you by `devices/dream2lte/get-firmware.sh`; neither it nor anything of Apple's is stored in here. This published tree has not been built and flashed in exactly this form yet.
 - **It replaces Android** and erases USERDATA. Back up BOOT, SYSTEM and EFS in TWRP first.
 
 ## Galaxy S8+ status (one SM-G955F, December 2026)
@@ -21,7 +21,7 @@ home screen, touch, GPU, Wi-Fi, Bluetooth, sound and the front camera.
 | **Wi-Fi, Bluetooth** | **Works** | Bluetooth audio too |
 | **Speaker** | **Works** | the earpiece plays media along with it, quietly |
 | **Vibration, flashlight** | **Works** | 4 flashlight levels |
-| **Rotation sensors** | **Works** | needs the sensor hub's firmware from your own phone |
+| **Rotation sensors** | **Works** | run `devices/dream2lte/get-firmware.sh` once before building |
 | **Front camera** | **Works** | opens instantly and runs smoothly (1632x1224) |
 | **Video recording** | **Partial** | records, but a recorded video takes a very long time to save |
 | **Microphone** | **Broken** | records a loud hiss that keeps growing; a voice cannot be heard over it |

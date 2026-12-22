@@ -13,7 +13,7 @@ What it is built from, and for what: [Credits](../../README.md#credits).
 | Wi-Fi, Bluetooth (audio too) | works |
 | Speaker | works; the earpiece plays along, quietly |
 | Vibration, flashlight (4 levels) | works |
-| Rotation sensors | works, **needs the sensor hub's firmware from your own phone** (below) |
+| Rotation sensors | works, after `get-firmware.sh` (below) |
 | Settings and files survive a reboot | works (USERDATA) |
 | Microphone | does not work: records a loud hiss that keeps growing, a voice cannot be heard over it |
 | Front camera | works: opens instantly and runs smoothly (1632x1224) |
@@ -63,7 +63,9 @@ firmware comes up only some of the time.
 
 - **Apple's files.** You supply your own iPhone X iOS 16.5 IPSW; `build-on-pc.sh` takes what it needs from it.
 - **Vendor firmware and register tables.** `hakios.shub_fw_8895.h`, `hakios.c73c3_fw_s8p.h` and `hakios.s5k2l2_setb.h` are placeholders.
-  For the rotation sensors, pull `bcm_sensorhub_a1.bin` from your phone and run `make-fw-headers.sh` on it.
+  Run `devices/dream2lte/get-firmware.sh` once: it downloads the Wi-Fi and
+  rotation sensor firmware from public projects that host it and checks each file. Bluetooth's comes from your own phone
+  (`/vendor/firmware/bcm4361B0_*.hcd`, into `../fw-bt`). The rear camera's is only for people working on that driver.
 - **Your Bluetooth address.** `bt_addr=` in `builtin-args.txt` is a made-up one; put your phone's own there.
 - **The built kernel and UEFI.** Build them yourself: `xnu/xnu-8796-dream2lte.patch` holds the changes this port makes to
   the XNU 8796 tree itself (apply it on the Scion fork at `745c2ea`, after `xnu/sync-drivers.sh`).
