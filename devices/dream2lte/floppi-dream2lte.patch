@@ -1,0 +1,101 @@
+diff --git a/shim/dreamlte/build.sh b/shim/dreamlte/build.sh
+index d41bfa0..4e4ac67 100644
+--- a/shim/dreamlte/build.sh
++++ b/shim/dreamlte/build.sh
+@@ -6,7 +6,10 @@ set -euo pipefail
+ cd "$(dirname "$0")"
+ CC=aarch64-linux-gnu-gcc
+ OBJCOPY=aarch64-linux-gnu-objcopy
+-CFLAGS="-O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -fno-tree-loop-distribute-patterns -march=armv8-a -Wall -Wextra -Werror"
++# BOARD=dream2lte builds it for the S8+ (SM-G955F): its touch AVDD at 3.3 V (pmic.c)
++BOARD=${BOARD:-dreamlte}
++case $BOARD in dreamlte) BFLAG= ;; dream2lte) BFLAG=-DDREAM2LTE ;; *) echo "build.sh: BOARD=dreamlte or dream2lte" >&2; exit 2 ;; esac
++CFLAGS="$BFLAG -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -fno-tree-loop-distribute-patterns -march=armv8-a -Wall -Wextra -Werror"
+ mkdir -p out
+ $CC $CFLAGS -c start.S -o out/start.o
+ $CC $CFLAGS -c loader.c -o out/loader.o
+diff --git a/shim/dreamlte/pmic.c b/shim/dreamlte/pmic.c
+index fba824f..9f938d3 100644
+--- a/shim/dreamlte/pmic.c
++++ b/shim/dreamlte/pmic.c
+@@ -34,6 +34,14 @@
+ #define LDO_EN			(3u << 6)
+ #define L34_1V85		(LDO_EN | (1850000 - 700000) / 25000)
+ #define L35_3V0			(LDO_EN | (3000000 - 1800000) / 25000)
++#define L35_3V3			(LDO_EN | (3300000 - 1800000) / 25000)
++/* the S8+ (SM-G955F, dream2lte): the same LDOs, its touch's AVDD at 3.3 V
++ * (Samsung's exynos8895-dream2lte_eur_open_07..10.dts); build.sh BOARD=dream2lte */
++#ifdef DREAM2LTE
++#define L35_TSP_AVDD		L35_3V3
++#else
++#define L35_TSP_AVDD		L35_3V0
++#endif
+ #define RTC_UPDATE		0x02
+ #define RTC_RUDR		0x01
+ #define RTC_SEC			0x04
+@@ -116,7 +124,7 @@ uint64_t pmic_init(void (*kv_fn)(const char *, uint64_t), void (*out_fn)(const c
+ 	show("L35", SLAVE_PMIC, L35CTRL);
+ 	out("\n");
+ 	int r1 = speedy(SLAVE_PMIC, L34CTRL, 1, L34_1V85);
+-	int r2 = speedy(SLAVE_PMIC, L35CTRL, 1, L35_3V0);
++	int r2 = speedy(SLAVE_PMIC, L35CTRL, 1, L35_TSP_AVDD);
+ 	kv("write rc", (uint64_t)(uint32_t)(r1 | r2));
+ 	show("L34", SLAVE_PMIC, L34CTRL);
+ 	show("L35", SLAVE_PMIC, L35CTRL);
+diff --git a/tools/dreamlte/make-boot.sh b/tools/dreamlte/make-boot.sh
+index 4b7bf09..62d02ae 100644
+--- a/tools/dreamlte/make-boot.sh
++++ b/tools/dreamlte/make-boot.sh
+@@ -15,7 +15,9 @@ mkdir -p "$work"
+ # The ADT canvas must match the size the kernel presents (SweetFramebuffer).
+ canvas=1125x2436
+ [[ " $args " == *" sweetfb_native=1 "* ]] && canvas=1440x2960
+-python3 "$repo/tools/mkadt_dreamlte.py" "$work/dreamlte.adt" --canvas "$canvas"
++# BOARD=dream2lte: the S8+ (SM-G955F): its name in the ADT, its touch AVDD at 3.3 V in the shim
++BOARD=${BOARD:-dreamlte}
++python3 "$repo/tools/mkadt_dreamlte.py" "$work/dreamlte.adt" --canvas "$canvas" --board "$BOARD"
+ python3 "$repo/tools/mkpayload.py" "$kernel" "$work/dreamlte.adt" "$work/payload.bin" --cmdline "$args"
+-bash "$repo/shim/dreamlte/build.sh" "$stock" "$work/payload.bin" "$out"
++BOARD=$BOARD bash "$repo/shim/dreamlte/build.sh" "$stock" "$work/payload.bin" "$out"
+ python3 "$repo/tools/dreamlte_bootimg_info.py" "$out" | head -4
+diff --git a/tools/mkadt_dreamlte.py b/tools/mkadt_dreamlte.py
+index 9f30ed5..b1fbeb6 100644
+--- a/tools/mkadt_dreamlte.py
++++ b/tools/mkadt_dreamlte.py
+@@ -69,12 +69,14 @@ def cpu_node(logical):
+     ]
+ 
+ 
+-def build(canvas=(FB_W, FB_H)):
++def build(canvas=(FB_W, FB_H), board='dreamlte'):
++    # board 'dream2lte': the S8+ (SM-G955F), the same SoC, memory, panel size and buses; only its name differs here,
++    # and with it what the kernel's drivers that read /arm-io's device_type do (its touch, battery)
+     root = mkadt.build(seed=os.urandom(64), qemu=True)
+     # The kernel's SweetPlatformExpert personality matches 'samsung,a5xelte'
+     # (KernelConfigTables.cpp); without it IOKit panics "Unable to find driver
+     # for this platform" (S8 boot 3). IONameMatch accepts any listed name.
+-    set_prop(root, 'compatible', mkadt.cstr('samsung,dreamlte') +
++    set_prop(root, 'compatible', mkadt.cstr('samsung,' + board) +
+              mkadt.cstr('samsung,a5xelte') + mkadt.cstr('samsung,exynos8895') +
+              mkadt.cstr('AppleARM'))
+     chosen = child(root, 'chosen')
+@@ -90,7 +92,7 @@ def build(canvas=(FB_W, FB_H)):
+     for logical in range(1, 8):
+         cpus.children.append(mkadt.node(f'cpu{logical}', cpu_node(logical)))
+     arm_io = child(root, 'arm-io')
+-    set_prop(arm_io, 'device_type', mkadt.cstr('dreamlte-io'))
++    set_prop(arm_io, 'device_type', mkadt.cstr(board + '-io'))
+     set_prop(arm_io, 'compatible', mkadt.cstr('samsung,exynos8895-io') + mkadt.cstr('arm-io'))
+     set_prop(arm_io, 'ranges', mkadt.u64(0, 0x10000000, 0xf0000000))
+     arm_io.children = [n for n in arm_io.children if n.prop('name') == mkadt.cstr('wdt')]
+@@ -136,7 +138,9 @@ if __name__ == '__main__':
+     parser.add_argument('output', type=Path)
+     parser.add_argument('--canvas', default=f'{FB_W}x{FB_H}',
+                         help='display size presented to iOS, WxH')
++    parser.add_argument('--board', default='dreamlte', choices=('dreamlte', 'dream2lte'),
++                        help='dreamlte (S8, SM-G950F) or dream2lte (S8+, SM-G955F)')
+     args = parser.parse_args()
+-    blob = adt.serialize(build(tuple(int(v) for v in args.canvas.split('x'))))
++    blob = adt.serialize(build(tuple(int(v) for v in args.canvas.split('x')), args.board))
+     args.output.write_bytes(blob)
+     print(f'{args.output}: {len(blob)} bytes')

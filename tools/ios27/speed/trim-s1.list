@@ -1,0 +1,5 @@
+# trim-s1.list: launchd jobs edit-s1.py moves into launchd-disabled.plist. Since 18 Nov 2026 ONLY hardware-less jobs: the 84-job speed trim
+# of the s1w boot (SPEED.md) is withdrawn ("fix services, not remove them"). Same policy as tools/ios27/fullroot/lists/daemons-hw.list.
+com.apple.aned                        # no Apple Neural Engine
+com.apple.watchdogd                   # no Apple hardware watchdog
+com.apple.securityresearchdeviceinit  # Apple SoC research fusing only

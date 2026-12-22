@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT-0
+# HakiOS defconfig for the Samsung Galaxy S8 (dreamlte, Exynos 8895, devices/dreamlte)
+#include common_defconfig
+#include exynos8895.config
+#include dreamlte.config

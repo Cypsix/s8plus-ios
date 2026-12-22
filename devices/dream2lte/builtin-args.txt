@@ -1,0 +1,25 @@
+# Galaxy S8+ (dream2lte): arguments only the kernel reads, built into the kernel (tools/hakios-config.py,
+# device_builtin_args). The kernel reads its command line first, so one given there goes over the value here.
+# Everything here came off fb60dpp's command line (15 December 2026); the line keeps what the loader or user space reads.
+exynos_keys=1 stm_fts=1 panel=1 max77705=1
+fb_dpp=1 fb_zc=1 fb_flip=1 fb_rt=1 fb_filter=0 fb_ca_hz=120 fb_beat=0
+mali=9 gpu=1 bus_max=1 cpufreq_gov=1 tmu=1
+abox=8 max98506=3 cs47l93=6 abox_mic=1
+wifi_pcie=6 brcmfmac=8 wifi_vendor=0
+bt_addr=02:00:00:00:00:01
+# the earpiece plays the media sound with the bottom speaker, each from its own copy (RDMA1 -> SIFS2 -> UAIF0 -> OUT3);
+# its pins and level can be changed while it runs: kern.hakios.ear_ep, kern.hakios.ear_vol, kern.hakios.ear_state
+# the receiver is on HPOUT4's pins (cs47l93_ep=1, the default: the cycle test of 18 December 2026); OUT3 at +6 dB (140),
+# which with the mixers' -6 dB for each channel gives the sound at full scale
+cs47l93_ear=1 abox_ear=1 cs47l93_ep=1 cs47l93_ear_vol=140
+# the sensors behind the hub (BCM4774 on spi_10, the Note8 port's 8895 support in drivers/input/ssp/hakios.ssp.c; the
+# firmware built into the kernel): all six steps; every 10 s a line each for the accelerometer and the gyroscope
+shub=6 shub_say=10
+# a measurement: every 5 s the processes using the most CPU, user and system time apart (drivers/core perfctl's cpuprof)
+cpuprof=5
+# (19 December 2026) with the S8+'s DECON found (exynos_dpu.c), frames are flipped by the hardware at the panel's TE:
+# fb_beat=0 (no pacing of the driver's own, which spun up to a refresh before each swap) and fb_ca_hz=120 (the S9's
+# better measure, the swap queue taking up the difference) instead of fb60dpp's 60
+# the front camera (19 December 2026): the Note8 fork's 8895 driver (hakios.exynos_camera_8895.c), the S5K3H1 on CSIS1,
+# powered only while the Camera app reads /dev/hakios-camera; flip 3 as on the Note8 (the same module and mount)
+cam_s9=7 cam_s9_flip=3 cam_s9_ondemand=1

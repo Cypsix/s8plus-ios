@@ -1,0 +1,754 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 088c423..ab1dc8e 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -110,6 +110,105 @@ bsd/dev/unix_startup.c			standard
+ 
+ bsd/dev/monotonic.c optional monotonic
+ # HakiOS drivers: made by tools/hakios-config.py kernel from drivers/*/conf. Edit those, not these lines.
++bsd/dev/hakios.audio.c                   standard
++bsd/dev/hakios.scsnd.c                   standard
++bsd/dev/hakios.sccam_torch.c             standard
++bsd/dev/hakios.version.c                 standard
++bsd/dev/hakios.platform.c                standard
++bsd/dev/hakios.cryptobench.c             standard
++bsd/dev/hakios.netlog.c                  standard
++bsd/dev/hakios.systrace.c                standard
++bsd/dev/hakios.exec.c                    standard
++bsd/dev/hakios.stubs.c                   standard
++bsd/dev/hakios.vgpu.c                    standard
++bsd/dev/hakios.vgpu3d.c                  standard
++bsd/dev/hakios.vgpu3d_xnu.c              standard
++bsd/dev/hakios.input.c                   standard
++bsd/dev/hakios.net.c                     standard
++bsd/dev/hakios.thermal_provider.c        standard
++bsd/dev/hakios.scfb_battery.c            standard
++bsd/dev/hakios.image.c                   standard
++bsd/dev/hakios.sparse.c                  standard
++bsd/dev/hakios.apfs_check.c              optional apfs
++bsd/dev/hakios.pci.c                     standard
++bsd/dev/hakios.virtio.c                  standard
++bsd/dev/hakios.virtio_console.c          standard
++bsd/dev/hakios.lx.c                      standard
++bsd/dev/hakios.adsp.c                    optional hakios_adsp
++bsd/dev/hakios.speaker.c                 optional hakios_speaker
++bsd/dev/hakios.guard.c                   optional hakios_guard
++bsd/dev/hakios.sound.c                   optional hakios_sound
++bsd/dev/hakios.mic.c                     optional hakios_mic
++bsd/dev/hakios.max98512.c                optional hakios_max98512
++bsd/dev/hakios.max98506.c                optional hakios_max98506
++bsd/dev/hakios.exynos_abox.c             optional hakios_exynos_abox
++bsd/dev/hakios.cs47l93.c                 optional hakios_cs47l93
++bsd/dev/hakios.bt.c                      optional hakios_bt
++bsd/dev/hakios.bcm4361_bt.c              optional hakios_bcm4361_bt
++bsd/dev/hakios.camera.c                  optional hakios_camera
++bsd/dev/hakios.torch.c                   optional hakios_torch
++bsd/dev/hakios.s2mpb02_torch.c           optional hakios_s2mpb02_torch
++bsd/dev/hakios.exynos_camera.c           optional hakios_exynos_camera
++bsd/dev/hakios.ak737x.c                  optional hakios_exynos_camera
++bsd/dev/hakios.exynos_camera_rear.c      optional hakios_exynos_camera
++bsd/dev/hakios.exynos_camera_star2.c     optional hakios_exynos_camera
++bsd/dev/hakios.exynos_camera_8895.c      optional hakios_exynos_camera
++bsd/dev/hakios.exynos_iris.c             optional hakios_exynos_iris
++bsd/dev/hakios.socinfo.c                 optional hakios_socinfo
++bsd/dev/hakios.exynos_dpu.c              optional hakios_exynos_dpu
++bsd/dev/hakios.s6e3ha8.c                 optional hakios_s6e3ha8
++bsd/dev/hakios.lga_dpu.c                 optional hakios_lga_dpu
++bsd/dev/hakios.adreno.c                  optional hakios_adreno
++bsd/dev/hakios.mali.c                    optional hakios_mali
++bsd/dev/hakios.haptic.c                  optional hakios_haptic
++bsd/dev/hakios.goodix.c                  optional hakios_goodix
++bsd/dev/hakios.buttons.c                 optional hakios_buttons
++bsd/dev/hakios.exynos_keys.c             optional hakios_exynos_keys
++bsd/dev/hakios.s6sy761.c                 optional hakios_s6sy761
++bsd/dev/hakios.stm_fts.c                 optional hakios_stm_fts
++bsd/dev/hakios.ssp.c                     optional hakios_ssp
++bsd/dev/hakios.exynos_mfc.c              optional hakios_exynos_mfc
++bsd/dev/hakios.qmi.c                     optional hakios_qmi
++bsd/dev/hakios.mpss.c                    optional hakios_modem
++bsd/dev/hakios.cell.c                    optional hakios_modem
++bsd/dev/hakios.nas.c                     optional hakios_modem
++bsd/dev/hakios.ipa.c                     optional hakios_modem
++bsd/dev/hakios.shannon.c                 optional hakios_shannon
++bsd/dev/hakios.battery.c                 optional hakios_battery
++bsd/dev/hakios.cpufreq.c                 optional hakios_cpufreq
++bsd/dev/hakios.perfctl.c                 optional hakios_perfctl
++bsd/dev/hakios.thermal.c                 optional hakios_thermal
++bsd/dev/hakios.pmic.c                    optional hakios_pmic
++bsd/dev/hakios.s2mps18_rtc.c             optional hakios_s2mps18_rtc
++bsd/dev/hakios.battguard.c               optional hakios_battguard
++bsd/dev/hakios.exynos_cpufreq.c          optional hakios_exynos_cpufreq
++bsd/dev/hakios.scion_gov.c               optional hakios_exynos_cpufreq
++bsd/dev/hakios.max77705.c                optional hakios_max77705
++bsd/dev/hakios.exynos_tmu.c              optional hakios_exynos_tmu
++bsd/dev/hakios.exynos_poweroff.c         optional hakios_exynos_poweroff
++bsd/dev/hakios.exynos_hsi2c.c            optional hakios_exynos_hsi2c
++bsd/dev/hakios.exynos_spi.c              optional hakios_exynos_spi
++bsd/dev/hakios.exynos_acpm.c             optional hakios_exynos_acpm
++bsd/dev/hakios.exynos_tee.c              optional hakios_exynos_tee
++bsd/dev/hakios.exynos_m3.c               optional hakios_exynos_m3
++bsd/dev/hakios.soc_runtime.c             optional hakios_soc_runtime
++bsd/dev/hakios.ufs.c                     optional hakios_ufs
++bsd/dev/hakios.ufshc.c                   optional hakios_ufs
++bsd/dev/hakios.ext4.c                    optional hakios_ufs
++bsd/dev/hakios.exynos_sd.c               optional hakios_exynos_sd
++bsd/dev/hakios.dwc3.c                    optional hakios_usb_gadget
++bsd/dev/hakios.exynos_usb.c              optional hakios_exynos_usb
++bsd/dev/hakios.exynos8895_usb.c          optional hakios_exynos8895_usb
++bsd/dev/hakios.virtio_sound.c            optional hakios_virtio_sound
++bsd/dev/hakios.virtio_input.c            optional hakios_virtio_input
++bsd/dev/hakios.virtio_net.c              optional hakios_virtio_net
++bsd/dev/hakios.virtio_blk.c              optional hakios_virtio_blk
++bsd/dev/hakios.wifi.c                    optional hakios_wifi
++bsd/dev/hakios.wlfw.c                    optional hakios_wifi
++bsd/dev/hakios.sta.c                     optional hakios_wifi_sta
++bsd/dev/hakios.apple80211.c              optional hakios_wifi_sta
++bsd/dev/hakios.exynos_pcie.c             optional hakios_exynos_pcie
++bsd/dev/hakios.brcmfmac.c                optional hakios_brcmfmac
+ # end of the HakiOS drivers
+ bsd/dev/dev_perfmon.c optional config_perfmon
+ 
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index 20d9d47..742b2c1 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -61,7 +61,9 @@
+ #include <kern/host.h>                  /* for host_priv_self() */
+ #include <net/if_var.h>                 /* for if_down_all() */
+ #include <sys/buf_internal.h>           /* for count_busy_buffers() */
++#include <pexpert/pexpert.h>
+ #include <sys/mount_internal.h>         /* for vfs_unmountall() */
++extern void hakios_netlog_save(const char *why);   /* drivers/core/hakios.netlog.c */
+ #include <mach/task.h>                  /* for task_suspend() */
+ #include <sys/sysproto.h>               /* abused for sync() */
+ #include <kern/clock.h>                 /* for delay_for_interval() */
+@@ -268,9 +270,23 @@ reboot_kernel(int howto, char *message)
+ 		if (!(howto & RB_PANIC) || !kdp_has_polled_corefile())
+ #endif /* DEVELOPMENT || DEBUG */
+ 		{
+-			startTime = mach_absolute_time();
+-			vfs_unmountall(TRUE);
+-			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
++			char hakios_plat0[24] = "";
++
++			/*
++			 * HakiOS, the Galaxy S8+: the forced unmount of /private/var hung the whole phone too (20 Dec 2026,
++			 * "unmount(1) /private/var" the last line). The disks are synced instead (twice, the journal with
++			 * them), and the data volume is left as a force restart leaves it: its journal is replayed at boot.
++			 */
++			(void)PE_parse_boot_arg_str("loader_platform", hakios_plat0, sizeof(hakios_plat0));
++			if (strcmp(hakios_plat0, "dream2lte") == 0) {
++				sync((proc_t)NULL, (void *)NULL, (int *)NULL);
++				printf("vfs_unmountall(nonsystem) skipped on dream2lte: the disks synced again instead\n");
++				hakios_netlog_save("the disks synced");
++			} else {
++				startTime = mach_absolute_time();
++				vfs_unmountall(TRUE);
++				halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
++			}
+ 		}
+ 
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationTerminateDEXTs);
+@@ -283,9 +299,23 @@ reboot_kernel(int howto, char *message)
+ 		if (!(howto & RB_PANIC) || !kdp_has_polled_corefile())
+ #endif /* DEVELOPMENT || DEBUG */
+ 		{
+-			startTime = mach_absolute_time();
+-			vfs_unmountall(FALSE);
+-			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
++			char hakios_plat[24] = "";
++
++			/*
++			 * HakiOS, the Galaxy S8+ (dream2lte): the second pass hung for good in the forced unmount of /dev (20 Dec
++			 * 2026: "unmount(0) /dev" the last line, the phone on the shutdown spinner). What is left by then is the
++			 * read-only system volume, /dev and /redwood; the data volume went in the first pass. So it is skipped.
++			 */
++			(void)PE_parse_boot_arg_str("loader_platform", hakios_plat, sizeof(hakios_plat));
++			if (strcmp(hakios_plat, "dream2lte") == 0) {
++				printf("vfs_unmountall(system) skipped on dream2lte: only the read-only system volume, /dev and "
++				    "/redwood are left\n");
++				hakios_netlog_save("before the halt");
++			} else {
++				startTime = mach_absolute_time();
++				vfs_unmountall(FALSE);
++				halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
++			}
+ 		}
+ 
+ 
+@@ -313,9 +343,19 @@ reboot_kernel(int howto, char *message)
+ 	 * because that will lock out softints which the disk
+ 	 * drivers depend on to finish DMAs.
+ 	 */
+-	startTime = mach_absolute_time();
+-	if_down_all();
+-	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
++	{
++		char hakios_plat2[24] = "";
++
++		/* HakiOS, the S8+: the network left up, so that the log over it (netlog=1) shows the halt to its end */
++		(void)PE_parse_boot_arg_str("loader_platform", hakios_plat2, sizeof(hakios_plat2));
++		if (strcmp(hakios_plat2, "dream2lte") == 0) {
++			printf("if_down_all skipped on dream2lte (the network's log to the end of the halt)\n");
++		} else {
++			startTime = mach_absolute_time();
++			if_down_all();
++			halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
++		}
++	}
+ #endif /* NETWORKING */
+ 
+ force_reboot:
+diff --git a/bsd/sys/hakios.exynos_hsi2c.h b/bsd/sys/hakios.exynos_hsi2c.h
+index 51e0820..2f703dd 100644
+--- a/bsd/sys/hakios.exynos_hsi2c.h
++++ b/bsd/sys/hakios.exynos_hsi2c.h
+@@ -1,5 +1,5 @@
+ /*
+- * An Exynos HSI2C (an I2C master of a USI block) as this port drives it: drivers/soc/exynos/hakios.exynos_hsi2c.c.
++ * An Exynos HSI2C (an I2C master of a USI block) as this port drives it: drivers/core/hakios.exynos_hsi2c.c.
+  * A driver describes its bus (where the controller is, the USI mode word that makes the block an I2C, the clock gates
+  * to force on, the pins) and calls these from its own thread; one driver per bus, no locking.
+  */
+@@ -14,6 +14,7 @@ struct hakios_hsi2c {
+ 	const char *name;               /* for the log */
+ 	uint64_t regs_pa;               /* the HSI2C */
+ 	uint64_t usi_mode_pa;           /* the USI's mode word in its system register block: 4 makes it an I2C */
++	uint32_t usi_mode;              /* 0: Exynos 9810 USI v2 (0x4); non-zero: Exynos 8895 USI v1 mode (e.g. 0x3) */
+ 	uint64_t cmu_pa;                /* the CMU block its clocks are in, and in it: */
+ 	uint32_t cmu_size;
+ 	uint32_t gates[4], ngates;      /*   gates forced on (bit 20 manual, bit 21 on) */
+@@ -27,6 +28,7 @@ struct hakios_hsi2c {
+ 	vm_offset_t regs, usi, cmu, pins;
+ 	uint64_t transfers, errors;
+ 	uint32_t last_error;
++	void *lock;
+ };
+ 
+ /* Map everything and say what it is set to; writes nothing. false: a block could not be mapped. */
+diff --git a/bsd/sys/hakios.exynos_spi.h b/bsd/sys/hakios.exynos_spi.h
+index 0afe7cf..a812f00 100644
+--- a/bsd/sys/hakios.exynos_spi.h
++++ b/bsd/sys/hakios.exynos_spi.h
+@@ -15,6 +15,7 @@ struct hakios_exynos_spi {
+ 	const char *name;               /* for the log */
+ 	uint64_t regs_pa;               /* the SPI */
+ 	uint64_t usi_mode_pa;           /* the USI's mode word in its system register block: 2 makes it an SPI */
++	uint32_t usi_mode;              /* the value written there, 0: 2 (the Exynos 8895 wants 4, USI_SPI_SINGLE_MODE) */
+ 	uint64_t cmu_pa;                /* the CMU block its clocks are in, and in it: */
+ 	uint32_t cmu_size;
+ 	uint32_t gates[4], ngates;      /*   gates forced on (bit 20 manual, bit 21 on) */
+diff --git a/bsd/sys/hakios.max98506.h b/bsd/sys/hakios.max98506.h
+new file mode 100644
+index 0000000..91c4d20
+--- /dev/null
++++ b/bsd/sys/hakios.max98506.h
+@@ -0,0 +1,16 @@
++/*
++ * The Galaxy S8's, S8+'s and Note8's speaker amplifier (drivers/audio/codec/hakios.max98506.c): a Maxim MAX98506 at 0x31 on
++ * hsi2c_11 (USI03 of PERIC0), fed by UAIF4 of ABOX over I2S. The driver starts itself (boot-arg max98506=N) and offers
++ * ABOX's driver the hook declared in sys/hakios.exynos_abox.h; a kernel without it has stand-ins (hakios.stubs.c).
++ */
++#ifndef _SYS_HAKIOS_MAX98506_H_
++#define _SYS_HAKIOS_MAX98506_H_
++
++#include <stdint.h>
++
++#include <sys/hakios.exynos_abox.h>
++
++void hakios_max98506_init(void);       /* boot-arg max98506=N: 1 look, 2 set up (muted), 3 offered to ABOX */
++void hakios_max98506_quiesce(void);    /* loader_return(): the amplifier off, if it was started */
++
++#endif /* _SYS_HAKIOS_MAX98506_H_ */
+diff --git a/iokit/Kernel/arm/hakios.sweetfb_frameinfo.h b/iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
+new file mode 100644
+index 0000000..6f32a42
+--- /dev/null
++++ b/iokit/Kernel/arm/hakios.sweetfb_frameinfo.h
+@@ -0,0 +1,148 @@
++/* SPDX-License-Identifier: MIT-0 */
++/*
++ * The framebuffer stand-in's frame-info answers for sweetfb_frameinfo=N (docs/ios27/PRESENT.md, "Frame info"): the key
++ * list of IOMFB's SupportedFrameInfo call (user client selector 74), the mask of ChangeFrameInfo (selector 73), and the
++ * values of the frame-info notification (type 3) the kernel sends when a swap reaches the panel. Plain C over integers,
++ * no kernel: the kernel's iokit/Kernel/arm/SweetFramebuffer.cpp (the xnu fork) calls it, tools/sweetfb_frameinfo_test.c
++ * checks it on a host. NOT run on a phone when written (18 Nov 2026).
++ *
++ * What iOS 27.0.1 (24A446) does with these, read from its IOMobileFramebuffer and QuartzCore (names and structure only):
++ * - SupportedFrameInfo (selector 74): scalar in the index of a key; scalars out the number of keys and a mode (1: values
++ *   come through a shared data queue instead of notifications; 0 here); 64 bytes out, the key's name. IOMFB asks for index
++ *   0 first and gives up on frame info when the call fails or the number is 0 (which is what the stand-in answered
++ *   before: CoreAnimation then never asks for frame info at all).
++ * - CoreAnimation's window server then enables, one at a time through ChangeFrameInfo (selector 73, scalars 3 and the
++ *   mask of key indices), the tags it wants that the list offers, and skips the others: Presentation_time,
++ *   Presentation_delta, Requested_presentation, Performance_headroom, Thermal_throttle, Min_FrameTime, Max_FrameTime,
++ *   Vbl_FrameTime, Last_Fence_or_Event_Time.
++ * - The notification (type 3, IOMFB's FrameInfoNotifyFunc): 64-bit arguments [mask, swap id, one value per bit of the
++ *   mask in the order of the key indices]. IOMFB makes a dictionary {key name: value} of them and calls CoreAnimation's
++ *   IOMFBServer::frame_info_callback(swap id, dictionary). Time keys are in mach_continuous_time's clock; IOMFB moves
++ *   them to mach_absolute_time's (kern_egest_timestamp; 0 stays 0).
++ * - CoreAnimation reads Presentation_time, Requested_presentation and Last_Fence_or_Event_Time there, and passes
++ *   Presentation_time to IOMFBDisplay::add_timing, the only writer of the display timings its clients read (and the
++ *   reference its display timer's phase is aligned with); frame_info_callback is its only caller.
++ *
++ * Offered here, only what the kernel knows (bit of N, then the key):
++ *   1  Presentation_time         the time the present of that swap finished (the frame is in the buffer the panel is
++ *                                scanned out of from then on; "when it reached the glass" to within that refresh).
++ *                                Certain as to meaning (CoreAnimation logs it as "presented at"); the value is ours.
++ *   2  Last_Fence_or_Event_Time  the time the kernel saw the swap's last GPU chain done (STARLTE: the vsync thread's wait
++ *                                for it returned). Meaning inferred from the name only: switchable for that reason.
++ * Not offered (not known to the kernel, or meaning not known): Requested_presentation (CoreAnimation's target time: in
++ * the swap record, offset not found), Presentation_delta, Min/Max/Vbl_FrameTime, Performance_headroom, Thermal_throttle.
++ * A notification goes out only when Presentation_time is enabled and known: CoreAnimation takes it as a timing.
++ */
++#ifndef HAKIOS_SWEETFB_FRAMEINFO_H
++#define HAKIOS_SWEETFB_FRAMEINFO_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define SFI_NAME_BYTES          64      /* SupportedFrameInfo's structure out */
++#define SFI_KEY_PRESENTED       0       /* bit 1 of sweetfb_frameinfo */
++#define SFI_KEY_FENCE           1       /* bit 2 */
++#define SFI_KEYS                2
++#define SFI_TYPE                3       /* IOMFB's notification type, and ChangeFrameInfo's first scalar */
++#define SFI_ARGS                (2 + SFI_KEYS)
++
++static const char sfi_key_name[SFI_KEYS][32] = { "Presentation_time", "Last_Fence_or_Event_Time" };
++
++/* the keys offered for boot-arg value `on`: bits of SFI_KEY_*, nothing else */
++static inline uint32_t
++sfi_on(uint32_t on)
++{
++	return on & ((1u << SFI_KEYS) - 1);
++}
++
++/* how many keys are offered */
++static inline uint32_t
++sfi_count(uint32_t on)
++{
++	uint32_t n = 0;
++	for (uint32_t k = 0; k < SFI_KEYS; k++) {
++		n += (sfi_on(on) >> k) & 1;
++	}
++	return n;
++}
++
++/* the key (SFI_KEY_*) at an index of the offered list, or -1 */
++static inline int
++sfi_key_at(uint32_t on, uint64_t index)
++{
++	uint64_t i = 0;
++	for (uint32_t k = 0; k < SFI_KEYS; k++) {
++		if ((sfi_on(on) >> k) & 1) {
++			if (i == index) {
++				return (int)k;
++			}
++			i++;
++		}
++	}
++	return -1;
++}
++
++/*
++ * SupportedFrameInfo (selector 74) for index: count and mode always written (count 0 when nothing is offered, as before),
++ * the name (zero-filled to SFI_NAME_BYTES) when the index is offered. Returns 0, or -1 for an index not offered.
++ */
++static inline int
++sfi_supported(uint32_t on, uint64_t index, uint64_t *count, uint64_t *mode, char name[SFI_NAME_BYTES])
++{
++	int k = sfi_key_at(on, index);
++	*count = sfi_count(on);
++	*mode = 0;
++	memset(name, 0, SFI_NAME_BYTES);
++	if (k < 0) {
++		return -1;
++	}
++	memcpy(name, sfi_key_name[k], strlen(sfi_key_name[k]));
++	return 0;
++}
++
++/* ChangeFrameInfo (selector 73): the new mask, kept to the indices offered */
++static inline uint32_t
++sfi_mask(uint32_t on, uint64_t mask)
++{
++	uint32_t n = sfi_count(on);
++	return (uint32_t)(mask & ((1ull << n) - 1));
++}
++
++/* one shown swap: its id and what the kernel knows (0: not known) */
++struct sfi_frame {
++	uint32_t swap_id;
++	uint64_t value[SFI_KEYS];       /* by SFI_KEY_*, mach_continuous_time */
++};
++
++/*
++ * The notification's arguments for a client whose mask is `mask` (indices of the offered list): [mask sent, swap id,
++ * values in index order]. Returns how many (at most SFI_ARGS), or 0 when nothing is to be sent: Presentation_time not
++ * offered, not enabled or not known. A key enabled but not known (0) is left out of the mask sent.
++ */
++static inline uint32_t
++sfi_message(uint32_t on, uint32_t mask, const struct sfi_frame *f, uint64_t out[SFI_ARGS])
++{
++	uint64_t v[SFI_ARGS];
++	uint32_t sent = 0, n = 2;
++	if (!(sfi_on(on) & (1u << SFI_KEY_PRESENTED))) {
++		return 0;               /* (when it is offered, Presentation_time is index 0: the first key) */
++	}
++	mask = sfi_mask(on, mask);
++	for (uint32_t i = 0; i < sfi_count(on); i++) {
++		int k = sfi_key_at(on, i);
++		if (k < 0 || !((mask >> i) & 1) || f->value[k] == 0) {
++			continue;
++		}
++		sent |= 1u << i;
++		v[n++] = f->value[k];
++	}
++	if (!(sent & 1u)) {
++		return 0;               /* (out untouched) */
++	}
++	v[0] = sent;
++	v[1] = f->swap_id;
++	memcpy(out, v, n * sizeof(v[0]));
++	return n;
++}
++
++#endif /* HAKIOS_SWEETFB_FRAMEINFO_H */
+diff --git a/iokit/Kernel/arm/hakios.sweetfb_present.h b/iokit/Kernel/arm/hakios.sweetfb_present.h
+new file mode 100644
+index 0000000..a2c01ef
+--- /dev/null
++++ b/iokit/Kernel/arm/hakios.sweetfb_present.h
+@@ -0,0 +1,124 @@
++/* SPDX-License-Identifier: MIT-0 */
++/*
++ * The framebuffer stand-in's present state machine for sweetfb_nowait=1 (docs/ios27/PRESENT.md, "The tick that does not
++ * sleep"): which frame a vsync tick shows, without the tick ever sleeping for the GPU. Plain C over integers, no kernel: the
++ * kernel's iokit/Kernel/arm/SweetFramebuffer.cpp (the xnu fork, STARLTE) calls it under its fLock, and
++ * tools/sweetfb_present_test.c drives it on a host through every order of swaps, GPU completions, ticks and display off/on.
++ *
++ * A frame (one SwapEnd) is recorded with the number of the last GPU chain queued when it came: it is finished once the GPU
++ * queue's "done" number (written by the queue's worker when it retires a chain, bsd/dev/starlte_gpu.c) has reached it.
++ *
++ *   recorded --(a newer swap before it is shown)--> replaced: released at once
++ *   recorded --(a tick: done >= its seq)----------> shown: taken by that tick, presented, released
++ *   recorded --(a tick: not done)-----------------> stays recorded (the tick only counts it; the vsync callback still goes out)
++ *   recorded --(waited SFP_IDLE_TICKS ticks with the GPU queue empty, or SFP_MAX_TICKS ticks)--> taken by that tick for the
++ *            old path: the tick sleeps for its chains as without sweetfb_nowait, then presents it (a "fallback", counted;
++ *            with the GPU idle it is a logic error and logged once)
++ *
++ * At most one frame is recorded at a time, so a frame is released exactly once: by the swap that replaces it, or after the
++ * tick that takes it. NOT run on a phone when written (18 Nov 2026).
++ */
++#ifndef HAKIOS_SWEETFB_PRESENT_H
++#define HAKIOS_SWEETFB_PRESENT_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define SFP_IDLE_TICKS  4       /* ticks a recorded frame may wait with nothing on the GPU before the self-check acts */
++#define SFP_MAX_TICKS   30      /* ticks (half a second) a recorded frame may wait at all before the old path takes it */
++
++enum sfp_action {
++	SFP_NOTHING = 0,        /* nothing recorded: the tick only sends the vsync callback */
++	SFP_WAIT,               /* a frame recorded, its chains not done: shown by a later tick */
++	SFP_SHOW,               /* take the recorded frame: its chains are done */
++	SFP_FALLBACK,           /* take the recorded frame and sleep for its chains (the old path) */
++};
++
++struct sfp {
++	bool     recorded;      /* a frame is waiting to be shown (the framebuffer's fDirty) */
++	uint32_t id;            /* its swap id (0: a redraw of a frame already shown and released) */
++	uint64_t seq;           /* the last GPU chain queued when it came (0: none to wait for) */
++	uint64_t last_seq;      /* the newest frame's seq, for a redraw */
++	uint32_t waited;        /* ticks it has waited */
++	/* counters (the caller prints and clears them) */
++	uint32_t deferred;      /* ticks that left a frame for a later one */
++	uint32_t replaced;      /* frames a newer swap replaced before they were shown */
++	uint32_t shown;         /* frames ticks took as done */
++	uint32_t fallbacks;     /* frames taken for the old path after SFP_MAX_TICKS (the GPU slow) */
++	uint32_t idle_fallbacks;/* ... after SFP_IDLE_TICKS with the GPU queue empty: a logic error */
++	bool     warned;        /* the logic error has been logged once */
++};
++
++/* A swap: the new frame is recorded. Returns the swap id of the frame it replaced, to be released (0: none). */
++static inline uint32_t
++sfp_swap(struct sfp *s, uint32_t id, uint64_t seq)
++{
++	uint32_t replaced = s->recorded ? s->id : 0;
++	if (s->recorded) {
++		s->replaced++;
++	}
++	s->recorded = true;
++	s->id = id;
++	s->seq = seq;
++	s->last_seq = seq;
++	s->waited = 0;
++	return replaced;
++}
++
++/* The display back on: the newest frame drawn again (it was shown and released already: nothing to release for it). */
++static inline void
++sfp_redraw(struct sfp *s)
++{
++	if (s->recorded) {
++		return;                 /* (a frame not yet shown is newer: it is the one to draw) */
++	}
++	s->recorded = true;
++	s->id = 0;
++	s->seq = s->last_seq;
++	s->waited = 0;
++}
++
++static inline bool
++sfp_done(uint64_t seq, uint64_t done)
++{
++	return seq == 0 || done >= seq;
++}
++
++/*
++ * A tick that may show a frame. `done`: the GPU queue's done number now; `gpu_idle`: nothing queued or running. On SFP_SHOW
++ * and SFP_FALLBACK the frame is no longer recorded: *id and *seq say which it was (the caller presents it, then releases *id
++ * when not 0).
++ */
++static inline enum sfp_action
++sfp_tick(struct sfp *s, uint64_t done, bool gpu_idle, uint32_t *id, uint64_t *seq)
++{
++	*id = 0;
++	*seq = 0;
++	if (!s->recorded) {
++		return SFP_NOTHING;
++	}
++	enum sfp_action act;
++	if (sfp_done(s->seq, done)) {
++		act = SFP_SHOW;
++		s->shown++;
++	} else if (gpu_idle && s->waited >= SFP_IDLE_TICKS) {
++		act = SFP_FALLBACK;
++		s->idle_fallbacks++;
++	} else if (s->waited >= SFP_MAX_TICKS) {
++		act = SFP_FALLBACK;
++		s->fallbacks++;
++	} else {
++		s->waited++;
++		s->deferred++;
++		return SFP_WAIT;
++	}
++	*id = s->id;
++	*seq = s->seq;
++	s->recorded = false;
++	s->id = 0;
++	s->seq = 0;
++	s->waited = 0;
++	return act;
++}
++
++#endif /* HAKIOS_SWEETFB_PRESENT_H */
+diff --git a/iokit/conf/files b/iokit/conf/files
+index 332ed8d..f062822 100644
+--- a/iokit/conf/files
++++ b/iokit/conf/files
+@@ -83,6 +83,16 @@ iokit/Kernel/GenericARMPE.cpp			optional iokitcpp
+ iokit/Kernel/MiniIOSurface.cpp			optional iokitcpp
+ iokit/Kernel/MiniIOMobileFramebuffer.cpp		optional iokitcpp
+ # HakiOS drivers: made by tools/hakios-config.py kernel from drivers/*/conf. Edit those, not these lines.
++iokit/Kernel/hakios.stubs.cpp            optional iokitcpp
++iokit/Kernel/hakios.physmap.cpp          optional iokitcpp
++iokit/Kernel/hakios.backlight.cpp        optional iokitcpp
++iokit/Kernel/hakios.bt_node.cpp          optional hakios_bcm4361_bt iokitcpp
++iokit/Kernel/hakios.gpu.cpp              optional hakios_adreno iokitcpp
++iokit/Kernel/hakios.mali.cpp             optional hakios_mali iokitcpp
++iokit/Kernel/hakios.m2m_scaler.cpp       optional hakios_m2m_scaler iokitcpp
++iokit/Kernel/hakios.battery.cpp          optional hakios_battery iokitcpp
++iokit/Kernel/hakios.sdmedia.cpp          optional hakios_exynos_sd iokitcpp
++iokit/Kernel/hakios.wlan.cpp             optional hakios_wifi_sta iokitcpp
+ # end of the HakiOS drivers
+ iokit/Kernel/MiniAppleKeyStore.cpp			optional iokitcpp
+ iokit/Kernel/MiniIONetworkStack.cpp			optional iokitcpp
+diff --git a/osfmk/arm64/loader_return.c b/osfmk/arm64/loader_return.c
+index b2411e7..0d5fe50 100644
+--- a/osfmk/arm64/loader_return.c
++++ b/osfmk/arm64/loader_return.c
+@@ -190,8 +190,14 @@ loader_log_line(const char *line)
+  * after a restart TWRP's kernel offers this run's whole log as /proc/last_kmsg (drivers/trace/exynos-ss.c,
+  * drivers/staging/samsung/sec_debug_last_kmsg.c). boot-arg esslog=1.
+  */
+-#define ESSLOG_HDR_PA   0xFDA00000ULL
+-#define ESSLOG_BUF_PA   0xFDA10000ULL
++/*
++ * The Galaxy S8+ (Exynos 8895, Samsung's kernel in CONFIG_EXYNOS_SNAPSHOT_MINIMIZED_MODE): ess_setup=0x91200000 on
++ * S-Boot's command line, log_kernel at 0x91a00000 (TWRP's kernel, omni-9.0, says so: log_kevents 8 MB first); boot-args
++ * esslog_hdr=0x91200000 esslog_buf=0x91a00000 esslog_full=1. The loader keeps 0x91000000-0x93000000 out of
++ * this kernel's memory (xnuloader/platforms/dreamlte.c, exynos8895_extra_ram).
++ */
++static uint64_t ESSLOG_HDR_PA = 0xFDA00000ULL;
++static uint64_t ESSLOG_BUF_PA = 0xFDA10000ULL;
+ #define ESSLOG_SIZE     (2u * 1024 * 1024)
+ #define ESSLOG_MAGIC    0x0000000a6c6c7546ULL
+ static volatile uint8_t *esslog_hdr, *esslog_buf;
+@@ -933,13 +939,25 @@ hakios_esslog_start(void)
+ 	if (esslog_buf != NULL || !PE_parse_boot_argn("esslog", &on, sizeof(on)) || on == 0) {
+ 		return;
+ 	}
++	(void)PE_parse_boot_argn("esslog_hdr", &ESSLOG_HDR_PA, sizeof(ESSLOG_HDR_PA));
++	(void)PE_parse_boot_argn("esslog_buf", &ESSLOG_BUF_PA, sizeof(ESSLOG_BUF_PA));
+ 	hdr = (volatile uint8_t *)ml_io_map(ESSLOG_HDR_PA, 0x1000);
+ 	buf = (volatile uint8_t *)ml_io_map(ESSLOG_BUF_PA, ESSLOG_SIZE);     /* uncached: a hard hang must not lose what sat in a write-combining buffer */
+ 	if (hdr == NULL || buf == NULL) {
+ 		printf("esslog: could not map\n");
+ 		return;
+ 	}
+-	*(volatile uint64_t *)(buf + ESSLOG_SIZE - 8) = 0;
++	/*
++	 * esslog_full=1 (the Galaxy S8+): the buffer marked full from the start. Its S-Boot writes its own log over the head
++	 * of log_kernel on every start and points the header there, so TWRP's kernel (sec_debug_save_last_kmsg) would offer
++	 * only S-Boot's 24 KB; marked full, it offers all 2 MB: what S-Boot left of this run after its own lines.
++	 */
++	{
++		uint32_t full = 0;
++
++		(void)PE_parse_boot_argn("esslog_full", &full, sizeof(full));
++		*(volatile uint64_t *)(buf + ESSLOG_SIZE - 8) = full ? ESSLOG_MAGIC : 0;
++	}
+ 	daif = __builtin_arm_rsr64("DAIF");
+ 	__builtin_arm_wsr("DAIFSet", DAIFSC_IRQF | DAIFSC_FIQF);
+ 	for (uint32_t tries = 0; !locked && tries < 10000000; tries++) {
+diff --git a/osfmk/arm64/psci_smp.c b/osfmk/arm64/psci_smp.c
+index b68c72c..afc9904 100644
+--- a/osfmk/arm64/psci_smp.c
++++ b/osfmk/arm64/psci_smp.c
+@@ -173,9 +173,55 @@ psci_call(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3)
+ 		__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : :
+                     "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17");
+ 	}
++	/* a 32-bit answer (Samsung's firmware on the Galaxy S8+: NOT_SUPPORTED as 0xFFFFFFFF) is a negative one */
++	if ((x0 >> 32) == 0 && (x0 & 0x80000000)) {
++		return (int64_t)(int32_t)x0;
++	}
+ 	return (int64_t)x0;
+ }
+ 
++/*
++ * The Galaxy S8 and S8+: Samsung's firmware starts a core at only the low 32 bits of CPU_ON's entry, and the reset
++ * vector is in RAM above 4 GB. The loader keeps a page below 4 GB (/chosen/hakios-psci-low-entry) that holds
++ * "ldr x16, #8; br x16" and room for an address: the reset vector's is written there, and that page is the entry.
++ * Without the property, or with an entry below 4 GB, the entry is the reset vector itself.
++ */
++static uint64_t
++psci_smp_low_entry(uint64_t entry)
++{
++	static uint64_t low;
++	static int looked;
++	DTEntry chosen;
++	void const *prop;
++	unsigned int size;
++
++	if ((entry >> 32) == 0) {
++		return entry;
++	}
++	if (!looked) {
++		looked = 1;
++		if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
++		    SecureDTGetProperty(chosen, "hakios-psci-low-entry", &prop, &size) == kSuccess && size == sizeof(uint64_t)) {
++			uint64_t pa = 0;
++			volatile uint32_t *code;
++
++			for (int i = 7; i >= 0; i--) {   /* (little endian, and perhaps not aligned) */
++				pa = (pa << 8) | ((const uint8_t *)prop)[i];
++			}
++			code = (pa >> 32) == 0 && (pa & 0xfff) == 0 ? (volatile uint32_t *)ml_io_map(pa, 0x1000) : NULL;
++			if (code != NULL && code[0] == 0x58000050u && code[1] == 0xD61F0200u) {
++				*(volatile uint64_t *)(code + 2) = entry;
++				__builtin_arm_dsb(DSB_SY);
++				low = pa;
++				printf("psci: CPU_ON's entry is 0x%llx, below 4 GB, which goes on to 0x%llx\n", pa, entry);
++			} else {
++				printf("psci: /chosen/hakios-psci-low-entry 0x%llx does not hold the loader's two instructions: not used\n", pa);
++			}
++		}
++	}
++	return low != 0 ? low : entry;
++}
++
+ static const char *
+ psci_error(int64_t status)
+ {
+@@ -555,7 +601,25 @@ psci_smp_start_cpu(int cpu)
+ 		psci_smp_step("psci: cpu %d: started again; AFFINITY_INFO %lld after %llu us\n", cpu, affinity,
+ 		    psci_smp_us(mach_absolute_time() - t1));
+ 	}
+-	status = psci_call(PSCI_CPU_ON, phys_id, entry, 0);
++	status = psci_call(PSCI_CPU_ON, phys_id, psci_smp_low_entry(entry), 0);
++	if (status == -3 /* DENIED */ && psci_smp_low_entry(entry) != entry) {
++		/*
++		 * The Galaxy S8+: refused from the loader's page. The S8 port's own cores came up from a page at 0x81000000, in
++		 * the first bank, where S-Boot loads a kernel (its boot image there is spent once the loader has run): the same two
++		 * instructions there, and CPU_ON asked again with that page.
++		 */
++		volatile uint32_t *code = (volatile uint32_t *)ml_io_map(0x81000000, 0x1000);
++
++		if (code != NULL) {
++			code[0] = 0x58000050u;          /* ldr x16, #8 */
++			code[1] = 0xD61F0200u;          /* br x16 */
++			*(volatile uint64_t *)(code + 2) = entry;
++			__builtin_arm_dsb(DSB_SY);
++			status = psci_call(PSCI_CPU_ON, phys_id, 0x81000000, 0);
++			printf("psci: cpu %d (MPIDR 0x%x): denied from 0x%llx, from 0x81000000 the firmware answers %lld (%s)\n",
++			    cpu, phys_id, psci_smp_low_entry(entry), status, psci_error(status));
++		}
++	}
+ 	if (hakios_m3_park) {
+ 		volatile uint64_t *slot = (volatile uint64_t *)ml_io_map(0xFDA10000 + 32 * ((phys_id >> 8) & 0xf), 0x1000);
+ 
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index e5b23f2..7d161df 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -514,6 +514,12 @@ console_write(char *str, int size)
+ {
+ 	assert(str != NULL);
+ 
++	{
++		/* every byte of the console into hakios.netlog.c's ring (no lock, no wait) */
++		extern void hakios_netlog_put(const char *s, int n);
++		hakios_netlog_put(str, size);
++	}
++
+ 	char *write_ptr = NULL;
+ 	int chunk_size = CPU_CONS_BUF_SIZE;
+ 	int i = 0;
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index e44008f..47b23c9 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -847,6 +847,10 @@ conslog_putc(char c)
+ {
+ 	if (!disableConsoleOutput) {
+ 		console_write_char(c);
++	} else {
++		/* a quiet console: the kernel's text still into hakios.netlog.c's ring (console_write copies it otherwise) */
++		extern void hakios_netlog_put(const char *s, int n);
++		hakios_netlog_put(&c, 1);
+ 	}
+ 
+ #ifdef MACH_BSD
+diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
+index d5ab6db..3096069 100644
+--- a/osfmk/kern/thread.c
++++ b/osfmk/kern/thread.c
+@@ -1944,6 +1944,15 @@ kernel_thread_start_priority(
+ 
+ 	*new_thread = thread;
+ 
++	/* HakiOS: a kernel thread named by where it starts (the unslid address of its continuation), so that a profile
++	 * of kernel_task (perfctl's cpuprof) says which function's thread it is; a name its creator sets replaces it */
++	{
++		char name[32];
++
++		snprintf(name, sizeof(name), "k:%llx", (unsigned long long)VM_KERNEL_UNSLIDE((vm_offset_t)continuation));
++		thread_set_thread_name(thread, name);
++	}
++
+ 	thread_mtx_lock(thread);
+ 	thread_start(thread);
+ 	thread_mtx_unlock(thread);
