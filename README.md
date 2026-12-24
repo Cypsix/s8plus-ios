@@ -17,7 +17,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 
 | Area | iOS 16.5 (discontinued) | iOS 27 |
 |---|---|---|
-| **Home screen, gestures** | **Works** | **Works**; a few app icons are drawn wrong |
+| **Home screen, gestures** | **Works** | **Works** |
 | **CPU** | **Works**, 8 cores | **Works**, 8 cores |
 | **Touch, keys** | **Works** | **Works** |
 | **GPU (Mali-G71)** | **Works** (Mesa Panfrost) | **Works** (Metal) |
