@@ -2047,57 +2047,86 @@ static uint64_t live_frames, live_squares, live_began_us, live_said_us;
 static uint32_t live_peak, live_zeroes, live_count;
 static int16_t live_mono[REC_PERIOD_BYTES / FRAME_BYTES];
 
-/*
- * How the 16 bits of a sample stand in a slot (the S8+): "a hiss and a voice as if possessed", 23 December 2026, is what a link read a
- * bit late or early gives, and turning the top bit was a guess. So the first tenth of a second is read in every way, and the way with the
- * smallest steps from one sample to the next is taken: sound is smooth, and a wrong bit at the top is a jump of half the scale.
- */
-enum { TAKE_AS_IT_COMES, TAKE_TOP_TURNED, TAKE_BIT_LATE, TAKE_BIT_EARLY, TAKES };
-static uint32_t live_take, live_take_frames;
-static uint64_t live_steps[TAKES];
-static int16_t live_before[TAKES], live_right_before;
-
-static int16_t
-live_read(uint32_t take, int16_t left, int16_t right, int16_t right_before)
+/* where WDMA1 writes in the ring, a whole frame's start */
+static uint32_t
+live_position(void)
 {
-	switch (take) {
-	case TAKE_TOP_TURNED: return (int16_t)(left ^ (int16_t)0x8000);
-	case TAKE_BIT_LATE:   return (int16_t)((uint16_t)left << 1 | (uint16_t)right >> 15);            /* its last bit is the next slot's first */
-	case TAKE_BIT_EARLY:  return (int16_t)(((uint16_t)right_before & 1) << 15 | (uint16_t)left >> 1);  /* its first bit is the last slot's last */
-	default:              return left;
+	uint32_t status = rd(&abox, W1(rdma_status_off)), offset = RDMA_RBUF_OFFSET(status), pos;
+
+	/*
+	 * The Exynos 8895's WDMA reports an RBUF_OFFSET that is not always at a period's start: Samsung's abox_wdma_pointer()
+	 * (8895 kernel, sound/soc/samsung/abox/abox_wdma.c) takes it down to the highest period start whose bits it holds
+	 * before adding RBUF_CNT. Without that, on the Galaxy S8+, the microphone came as a loud hiss over the voice,
+	 * growing (15 December 2026): samples were taken from the wrong part of the ring.
+	 */
+	if (is_8895) {
+		int32_t buffer = REC_RING_BYTES;
+
+		while ((offset % REC_PERIOD_BYTES) != 0 && buffer >= 0) {
+			buffer -= REC_PERIOD_BYTES;
+			if (buffer >= 0 && ((uint32_t)buffer & offset) == offset) {
+				offset = (uint32_t)buffer;
+			}
+		}
 	}
+	pos = (offset + RDMA_RBUF_CNT(status)) & ~3u;
+	return pos == REC_RING_BYTES ? 0 : pos;
 }
 
-/* one frame looked at in every way, and the way chosen at the 4800th */
-static void
-live_choose(int16_t left, int16_t right)
+/*
+ * The S8+'s microphone. Its codec's microphone (DMIC1) is wired to the processor's voice trigger block (VTS) too: pads gph2-0..2. The
+ * loader leaves them as VTS's (CON 0x222, seen on 24 December 2026), so two chips drove the microphone's clock: the loud hiss of all
+ * builds before. Samsung's kernel makes them inputs without a pull at every start (sound/soc/samsung/vts/vts.c, "idle"). The codec's
+ * driver calls this before it starts the microphone; a recording looks again.
+ */
+extern bool dream_try_begin(const char *what);
+extern void dream_try_done(const char *what);
+extern void hakios_abox_mic_pads_idle(void);
+
+#define GPIO_VTS_PA             0x14080000u     /* pinctrl@14080000: gph2 at +0: CON, DAT, PUD, DRV, CONPDN, PUDPDN */
+#define VTS_PMU_PA              0x16480000u
+#define VTS_CONFIGURATION       0x41A0
+#define VTS_STATUS              0x41A4
+#define VTS_PAD_RETENTION       0x3148          /* bit 28: let go (reads 0) */
+
+void
+hakios_abox_mic_pads_idle(void)
 {
-	static int16_t first[12];
+	static volatile uint32_t *vts_pmu, *pads;
+	static bool power_tried;
+	uint32_t con, pud;
 
-	if (live_take_frames < 12) {
-		first[live_take_frames] = live_take_frames & 1 ? right : left;
-	}
-	for (uint32_t k = 0; k < TAKES; k++) {
-		int16_t v = live_read(k, left, right, live_right_before);
-		int32_t d = (int32_t)v - live_before[k];
-
-		if (live_take_frames > 48) {
-			live_steps[k] += (uint64_t)(d < 0 ? -d : d);
+	if (vts_pmu == NULL || pads == NULL) {
+		vts_pmu = (volatile uint32_t *)ml_io_map(VTS_PMU_PA, 0x5000);
+		pads = (volatile uint32_t *)ml_io_map(GPIO_VTS_PA, 0x1000);
+		if (vts_pmu == NULL || pads == NULL) {
+			return;
 		}
-		live_before[k] = v;
 	}
-	if (++live_take_frames == 4800) {
-		uint32_t best = 0;
-
-		for (uint32_t k = 1; k < TAKES; k++) {
-			best = live_steps[k] < live_steps[best] ? k : best;
+	if ((vts_pmu[VTS_STATUS / 4] & 0xF) != 0xF) {
+		if (power_tried || !dream_try_begin("microphone")) {
+			return;
 		}
-		say("abox: mic: the mean step between samples: as they come %llu, top bit turned %llu, a bit late %llu, a bit early %llu: way %u taken "
-		    "(was %u); words %04x %04x %04x %04x %04x %04x %04x %04x\n", live_steps[0] / 4750, live_steps[1] / 4750, live_steps[2] / 4750,
-		    live_steps[3] / 4750, best, live_take, (uint16_t)first[0], (uint16_t)first[1], (uint16_t)first[2], (uint16_t)first[3],
-		    (uint16_t)first[4], (uint16_t)first[5], (uint16_t)first[6], (uint16_t)first[7]);
-		live_take = best;
+		power_tried = true;
+		vts_pmu[VTS_CONFIGURATION / 4] |= 0xF;
+		for (int i = 0; i < 100 && (vts_pmu[VTS_STATUS / 4] & 0xF) != 0xF; i++) {
+			delay(50);
+		}
+		dream_try_done("microphone");
+		if ((vts_pmu[VTS_STATUS / 4] & 0xF) != 0xF) {
+			say("abox: mic: VTS does not come on (STATUS %#x): its pads are left as they are\n", vts_pmu[VTS_STATUS / 4]);
+			return;
+		}
 	}
+	con = pads[0];
+	pud = pads[2];
+	if (((con | pud) & 0xFFF) == 0) {
+		return;
+	}
+	pads[2] = pud & ~0xFFFu;
+	pads[0] = con & ~0xFFFu;
+	vts_pmu[VTS_PAD_RETENTION / 4] = 1u << 28;
+	say("abox: mic: VTS's pads gph2: CON %#x PUD %#x, now CON %#x PUD %#x\n", con, pud, pads[0], pads[2]);
 }
 
 static bool
@@ -2108,6 +2137,9 @@ live_start(void)
 	live_count++;
 	say("abox: mic: iOS listens (%u): the codec's microphone through UAIF0 -> NSRC0 -> SIFM0 -> WDMA1, into /dev/hakios-mic\n",
 	    live_count);
+	if (is_8895) {
+		hakios_abox_mic_pads_idle();
+	}
 	if (!rec_prepare()) {
 		rec_stop();
 		return false;
@@ -2125,8 +2157,6 @@ live_start(void)
 	live_last = 0;
 	live_frames = live_squares = 0;
 	live_peak = live_zeroes = 0;
-	live_take_frames = 0;
-	bzero(live_steps, sizeof(live_steps));
 	live_began_us = live_said_us = now_us();
 	hakios_audio_input_begin();
 	live = true;
@@ -2158,32 +2188,20 @@ live_stop(const char *why)
 static void
 live_follow(void)
 {
-	uint32_t status = rd(&abox, W1(rdma_status_off)), offset = RDMA_RBUF_OFFSET(status), pos;
-
-	/*
-	 * The Exynos 8895's WDMA reports an RBUF_OFFSET that is not always at a period's start: Samsung's abox_wdma_pointer()
-	 * (8895 kernel, sound/soc/samsung/abox/abox_wdma.c) takes it down to the highest period start whose bits it holds
-	 * before adding RBUF_CNT. Without that, on the Galaxy S8+, the microphone came as a loud hiss over the voice,
-	 * growing (15 December 2026): samples were taken from the wrong part of the ring.
-	 */
-	if (is_8895) {
-		int32_t buffer = REC_RING_BYTES;
-
-		while ((offset % REC_PERIOD_BYTES) != 0 && buffer >= 0) {
-			buffer -= REC_PERIOD_BYTES;
-			if (buffer >= 0 && ((uint32_t)buffer & offset) == offset) {
-				offset = (uint32_t)buffer;
-			}
-		}
-	}
-	pos = (offset + RDMA_RBUF_CNT(status)) & ~3u;
-	pos = pos == REC_RING_BYTES ? 0 : pos;
+	uint32_t status = rd(&abox, W1(rdma_status_off)), pos = live_position();
 
 	if (pos >= REC_RING_BYTES) {
 		say("abox: mic: WDMA1's position %#x is outside the ring (STATUS %#x): stopping\n", pos, status);
 		live_stop("stopped");
 		live_refused = true;
 		return;
+	}
+	if (is_8895) {
+		/* the last 64 frames (1.3 ms) are left for the next look: the position is told before the samples are in the memory */
+		if ((pos + REC_RING_BYTES - live_last) % REC_RING_BYTES <= 256) {
+			return;
+		}
+		pos = (pos + REC_RING_BYTES - 256) % REC_RING_BYTES;
 	}
 	while (live_last != pos) {
 		uint32_t bytes = pos > live_last ? pos - live_last : REC_RING_BYTES - live_last, frames;
@@ -2192,15 +2210,11 @@ live_follow(void)
 		bytes = bytes > sizeof(live_mono) * 2 ? (uint32_t)sizeof(live_mono) * 2 : bytes;
 		frames = bytes / FRAME_BYTES;
 		for (uint32_t i = 0; i < frames; i++) {
-			int16_t left = stereo[2 * i], right = stereo[2 * i + 1];
+			int16_t left = stereo[2 * i];
 			int32_t v;
 
 			if (is_8895) {
-				if (live_take_frames < 4800) {
-					live_choose(left, right);
-				}
-				v = live_read(live_take, left, right, live_right_before);
-				live_right_before = right;
+				v = left;       /* (as it comes: the link gives a fixed value back right, 24 December 2026) */
 			} else {
 				v = (int16_t)(left ^ mic_sign_flip);
 			}
@@ -2537,7 +2551,6 @@ hakios_exynos_abox_init(void)
 
 		(void)PE_parse_boot_argn("abox_mic_flip", &flip, sizeof(flip));
 		mic_sign_flip = flip ? (int16_t)0x8000 : 0;
-		live_take = flip ? TAKE_TOP_TURNED : TAKE_AS_IT_COMES;     /* until the first recording has been looked at */
 	}
 	PE_parse_boot_argn("abox_tone", &boot_tone, sizeof(boot_tone));
 	busy = 1;

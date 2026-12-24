@@ -15549,10 +15549,10 @@ index e8ab399fe..954c88c36 100644
  	if (panel_sleep) {
 diff --git a/bsd/dev/hakios.ssp.c b/bsd/dev/hakios.ssp.c
 new file mode 100644
-index 000000000..77dab6b66
+index 000000000..1c22d55bc
 --- /dev/null
 +++ b/bsd/dev/hakios.ssp.c
-@@ -0,0 +1,3156 @@
+@@ -0,0 +1,3188 @@
 +#define HAKIOS_SOC_FIXED
 +/*
 + * Sensor hub driver for the Galaxy S9 (starlte, Exynos 9810).
@@ -17119,6 +17119,29 @@ index 000000000..77dab6b66
 +	post_sample(s);
 +}
 +
++/*
++ * kern.hakios.lux: the light on the screen's side of the phone, in lux; -1 while there is no reading of the last 5 s. For automatic brightness
++ * (the S8+'s b.dylib in backboardd): iOS's own, CoreBrightness, has no display of its kind here.
++ */
++static int
++sysctl_lux(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
++{
++	int lux = -1;
++
++	lck_mtx_lock(&shub_lock);
++	if (last[SSP_LIGHT].count != 0 && last[SSP_LIGHT].size >= 8 && now_ns() - last[SSP_LIGHT].at_ns < 5 * NSEC_PER_SEC) {
++		uint32_t v = shub_le32(last[SSP_LIGHT].data);
++
++		lux = v <= 200000 ? (int)v : -1;
++	}
++	lck_mtx_unlock(&shub_lock);
++	return SYSCTL_OUT(req, &lux, sizeof(lux));
++}
++
++SYSCTL_DECL(_kern_hakios);
++SYSCTL_PROC(_kern_hakios, OID_AUTO, lux, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_ANYBODY, NULL, 0, sysctl_lux, "I",
++    "ambient light in lux, -1 none");
++
 +static void
 +on_text(void *ctx, const uint8_t *p, size_t n)
 +{
@@ -18058,6 +18081,15 @@ index 000000000..77dab6b66
 +			    !(ssp.found & 0x04) ? "no magnetometer found, not sent" :
 +			    ssp_cmd(SSP_SET_MAG_MATRIX, SSP_AP2HUB_WRITE, 0, b, sizeof(b)) ? "taken" : "NOT taken");
 +		}
++	}
++	if (strcmp(HAKIOS_DEVICE, "dream2lte") == 0 && (want_sensors & (1u << SSP_MAG))) {
++		/* exynos8895-dream2lte_eur_open_10.dts, ssp-mag-array; sent when a magnetometer was found, as set_pdc_matrix() does */
++		static const uint8_t mag_matrix_g955f[27] = { 124, 84, 219, 252, 147, 75, 0, 88, 213, 55, 44, 69, 99, 43, 255, 195, 0, 194,
++			                                      78, 252, 191, 254, 48, 35, 8, 26, 151 };
++
++		memcpy(b, mag_matrix_g955f, sizeof(b));
++		say("shub: 6: the magnetometer's matrix of the SM-G955F: %s\n", !(ssp.found & 0x04) ? "no magnetometer found, not sent" :
++		    ssp_cmd(SSP_SET_MAG_MATRIX, SSP_AP2HUB_WRITE, 0, b, sizeof(b)) ? "taken" : "NOT taken");
 +	}
 +	if (ap_awake) {
 +		bool w = ssp_cmd(SSP_AP_STATUS_WAKEUP, SSP_AP2HUB_WRITE, 0, NULL, 0);
@@ -21191,6 +21223,18 @@ index d6ba4c99a..4abec90f5 100644
  }
  
  /* As HFS's cp_is_valid_class, with CX and without E: a directory may be "none" but never F. */
+diff --git a/bsd/sys/hakios.cs47l93.h b/bsd/sys/hakios.cs47l93.h
+index a6e1fcb1a..e470a000e 100644
+--- a/bsd/sys/hakios.cs47l93.h
++++ b/bsd/sys/hakios.cs47l93.h
+@@ -20,6 +20,7 @@ __BEGIN_DECLS
+ 
+ void    hakios_cs47l93_init(void);
+ void    hakios_cs47l93_quiesce(void);
++bool    hakios_cs47l93_link_test(bool on);      /* the S8+: AIF1 sends 0x2AAA instead of the microphone; and back */
+ void    hakios_cs47l93_console(const char *arg);
+ 
+ __END_DECLS
 diff --git a/bsd/sys/hakios.exynos_hsi2c.h b/bsd/sys/hakios.exynos_hsi2c.h
 index 51e0820c4..2f703dd6c 100644
 --- a/bsd/sys/hakios.exynos_hsi2c.h
@@ -21254,10 +21298,10 @@ index 000000000..91c4d20da
 +#endif /* _SYS_HAKIOS_MAX98506_H_ */
 diff --git a/bsd/sys/sweet_board.h b/bsd/sys/sweet_board.h
 new file mode 100644
-index 000000000..cac22464f
+index 000000000..12161cf66
 --- /dev/null
 +++ b/bsd/sys/sweet_board.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +/*
 + * The board under the S9's machine layer (STARLTE) when it is not a Galaxy S9: the loader names it on the command line
 + * (loader_platform=, xnuloader/platforms/). The Galaxy S8 and S8+ (Exynos 8895) differ from the S9 (Exynos 9810) where the
@@ -21292,9 +21336,10 @@ index 000000000..cac22464f
 +		{ "abox", 8 }, { "max98506", 3 },
 +		{ "wifi_pcie", 6 }, { "brcmfmac", 8 }, { "wifi_delay", 12 },
 +		/* Bluetooth, all of it, its counts every 60 s; the sensor hub, all of it, a line for each sensor every 60 s;
-+		 * shub_sensors: accelerometer 1, gyroscope 2; shub_hid: both for iOS, and what iOS asks of them said (8) */
++		 * shub_sensors: accelerometer 1, gyroscope 2, magnetometer 0x10, light 0x200 (kern.hakios.lux); shub_hid: the first
++		 * two and the magnetometer (0x40) for iOS, and what iOS asks of them said (8) */
 +		{ "bt", 7 }, { "bt_census", 60 },
-+		{ "shub", 6 }, { "shub_say", 60 }, { "shub_sensors", 0x3 }, { "shub_hid", 0xB },
++		{ "shub", 6 }, { "shub_say", 60 }, { "shub_sensors", 0x213 }, { "shub_hid", 0x4B },
 +	};
 +	uint32_t safe = 0;
 +
@@ -23051,9 +23096,18 @@ index 000000000..3ae9fd6d6
 +
 +#endif /* HAKIOS_SWEETSURF_USE_H */
 diff --git a/iokit/Kernel/arm/hid/SweetHIDSensors.cpp b/iokit/Kernel/arm/hid/SweetHIDSensors.cpp
-index f9476c613..50f02cca7 100644
+index f9476c613..7f4a5e94c 100644
 --- a/iokit/Kernel/arm/hid/SweetHIDSensors.cpp
 +++ b/iokit/Kernel/arm/hid/SweetHIDSensors.cpp
+@@ -9,7 +9,7 @@
+  *
+  * Boot-arg shub_hid=N, a mask; without it there are no such services and nothing here runs:
+  *   1   the accelerometer's service (event type 13, in g; iOS's sign: at rest -1 g on the axis that points up)
+- *   2   the gyroscope's service (event type 20, in rad/s)
++ *   2   the gyroscope's service (event type 20, in degrees a second)
+  *   4   send every sample from the start, not only while a client has asked for reports (below)
+  *   8   log every property the event system sets on the services (the first 40), to learn what it asks for
+  *   0x10  the ambient light sensor's service (0xFF00/4, event type 12, lux in the Illuminance field): auto-brightness
 @@ -49,6 +49,7 @@
  #include <pexpert/pexpert.h>
  extern "C" {
@@ -23068,11 +23122,41 @@ index f9476c613..50f02cca7 100644
  
 -	PE_parse_boot_argn("shub_hid", &mask, sizeof(mask));
 +	if (!PE_parse_boot_argn("shub_hid", &mask, sizeof(mask)) && hakios_dream) {
-+		mask = SENSORS_ACCEL | SENSORS_GYRO | SENSORS_LOG;      /* (the boot line has no room for it) */
++		mask = SENSORS_ACCEL | SENSORS_GYRO | SENSORS_COMPASS | SENSORS_LOG;    /* (the boot line has no room for it) */
 +	}
  	return mask;
  }
  
+@@ -398,11 +401,15 @@ SweetHIDGyroscope::start(IOService *provider)
+ IOHIDEvent *
+ SweetHIDGyroscope::make(const struct hakios_sensor_sample *s)
+ {
+-	/* a count is 35e-6 degrees a second = 6.1087e-7 rad/s; in 16.16 that is counts * 0.040034 */
++	/*
++	 * A count is 35e-6 degrees a second. The event is in degrees a second, in 16.16: counts * 2.29376. (CoreMotion 24B156 hands the
++	 * event's fields on as they are, CLGyro::onGyroData, and its fusion makes radians of them, CLSensorFusionService6AxisAP::feedGyroData.
++	 * Until 24 December 2026 this sent radians: 57 times too little.)
++	 */
+ 	IOFixed v[3];
+ 
+ 	for (int i = 0; i < 3; i++) {
+-		v[i] = (IOFixed)((int64_t)s->v[i] * 40034 / 1000000);
++		v[i] = (IOFixed)((int64_t)s->v[i] * 229376 / 100000);
+ 	}
+ 	return IOHIDEvent::gyroEvent(s->time, v[0], v[1], v[2]);
+ }
+@@ -581,6 +588,11 @@ SweetHIDCompass::judge(const struct hakios_sensor_sample *s, uint64_t now_us __u
+ 	int32_t ut[3];
+ 	uint32_t accuracy;
+ 
++	/* while the compass is asked for: what the hub gives, once a second (its scale and what it needs to calibrate are not known yet) */
++	static uint32_t looked, told;
++	if (fInterval != 0 && looked++ % 50 == 0 && told++ < 90) {
++		IOLog("SWEET HID: the magnetometer: %d %d %d, accuracy %d\n", s->v[0], s->v[1], s->v[2], s->v[3]);
++	}
+ 	/* the hub's accuracy (0-3) is checked, not carried: the compass event has no field for it */
+ 	if (!shub_hid_mag(s->v, ut, &accuracy)) {
+ 		return kInvalid;
 diff --git a/iokit/Kernel/hakios.bt_node.cpp b/iokit/Kernel/hakios.bt_node.cpp
 new file mode 100644
 index 000000000..4a114ca42

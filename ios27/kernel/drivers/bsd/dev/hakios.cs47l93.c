@@ -450,7 +450,7 @@ step_power(void)
 	(void)reg_write(IRQ1_STATUS_1, BOOT_DONE);      /* BOOT_DONE is unmasked after a reset: acknowledged */
 	say("cs47l93: booted (IRQ1_RAW_STATUS_1 %04x) within %llu us\n", raw, now / 1000);
 	powered = true;
-	if (hp_enabled) {
+	if (hp_enabled || is_8895) {        /* (the S8+: as Samsung's kernel does it at every start, before anything else) */
 		chip_patch();           /* (only with the headphones: what the microphone was verified with stays as it was) */
 	}
 	return true;
@@ -694,11 +694,16 @@ static uint32_t ear_ep = 1;             /* cs47l93_ep: the OUT3 demux (0 HPOUT3'
 static void ear_state_update(void);
 static char ear_state[128];
 
+extern void hakios_abox_mic_pads_idle(void);
+
 static bool
 step_mic(void)
 {
 	uint16_t status = 0;
 
+	if (is_8895) {
+		hakios_abox_mic_pads_idle();            /* the processor lets go of the microphone's clock first */
+	}
 	if (!set("LDO2_CONTROL_1 (MICVDD 3.0 V)", LDO2_CONTROL_1, 0x07E0, 0x24 << 5) ||
 	    !set("MIC_CHARGE_PUMP_1 (CPMIC_ENA, no bypass)", MIC_CHARGE_PUMP_1, 0x0003, 0x0001)) {
 		return false;
@@ -771,7 +776,19 @@ static bool aif_on;
 static bool
 step_aif(void)
 {
-	for (uint32_t pin = 4; pin <= 7; pin++) {
+	for (uint32_t pin = 4; is_8895 && pin <= 7; pin++) {
+		/*
+		 * The Galaxy S8/S8+'s, as Samsung writes them (exynos8895-dream2lte_common.dtsi, cirrus,gpio-defaults: two words a pin,
+		 * GPIOn_CTRL_1 0x2000 and GPIOn_CTRL_2 0x6000). The bus hold is CTRL_2's PU 14 and PD 13. In CTRL_1 the same two bits
+		 * are OP_CFG (open drain) and DB: 0x6000 there, as below, made AIF1TXDAT, the microphone's samples, an output that
+		 * cannot drive a 1. At 1.536 MHz the bits were then what the last ones had left: a loud hiss (15 to 24 December 2026).
+		 */
+		if (!set("GPIOn_CTRL_1 (AIF1's pin, push-pull)", GPIO1_CTRL_1 + 2 * pin, 0xF3FF, 0x2000) ||
+		    !set("GPIOn_CTRL_2 (bus hold)", GPIO1_CTRL_1 + 2 * pin + 1, 0xF000, 0x6000)) {
+			return false;
+		}
+	}
+	for (uint32_t pin = 4; !is_8895 && pin <= 7; pin++) {
 		/* GPIO5-8 to AIF1 (function 0), bus hold (pull-up and pull-down both); the reset leaves them GPIOs (0x2001) */
 		if (!set("GPIOn_CTRL_1 (AIF1's pin)", GPIO1_CTRL_1 + 2 * pin, 0x63FF, 0x6000)) {
 			return false;
@@ -810,6 +827,36 @@ step_aif(void)
 	aif_on = true;
 	say("cs47l93: 6: AIF1 sends IN3L (the main microphone) on both slots once UAIF0 clocks it: \"abox rec S\" records it\n");
 	return true;
+}
+
+/*
+ * For ABOX's look at the link (S8+): AIF1 sends the tone generator's fixed value, 0x2AAA (every bit another than the one before), instead
+ * of the microphone, and the microphone again. What arrives other than that is the link's fault, not the microphone's.
+ */
+#define TONE_GENERATOR_1        0x0020  /* TONE1_OVD 4, TONE1_ENA 0 */
+#define TONE_GENERATOR_2        0x0021  /* TONE1_LVL [23:8]: 0x1000 is full scale */
+#define SRC_TONE1               0x04
+
+bool
+hakios_cs47l93_link_test(bool on)
+{
+	bool ok = false;
+
+	if (!is_8895 || !aif_on) {
+		return false;
+	}
+	if (on) {
+		ok = set("TONE_GENERATOR_2 (the link's test: 0x0555)", TONE_GENERATOR_2, 0xFFFF, 0x0555) &&
+		    set("TONE_GENERATOR_1 (a fixed value)", TONE_GENERATOR_1, 0x0011, 0x0011) &&
+		    set("AIF1TX1MIX source 1 (the test)", AIF1TX1MIX_INPUT_1_SOURCE, 0x00FF, SRC_TONE1) &&
+		    set("AIF1TX2MIX source 1 (the test)", AIF1TX2MIX_INPUT_1_SOURCE, 0x00FF, SRC_TONE1);
+	}
+	if (!on || !ok) {
+		(void)set("AIF1TX1MIX source 1 (IN3L)", AIF1TX1MIX_INPUT_1_SOURCE, 0x00FF, SRC_IN3L);
+		(void)set("AIF1TX2MIX source 1 (IN3L)", AIF1TX2MIX_INPUT_1_SOURCE, 0x00FF, SRC_IN3L);
+		(void)set("TONE_GENERATOR_1 (off)", TONE_GENERATOR_1, 0x0011, 0);
+	}
+	return ok;
 }
 
 /* ---- the headphones (cs47l93_hp=1; THE HEADPHONES in the header) ------------------------------------------------------ */
