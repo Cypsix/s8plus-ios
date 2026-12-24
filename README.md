@@ -2,8 +2,8 @@
 
 A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**, running on a real phone. Two versions:
 
-- **iOS 16.5** (20F66)
-- **iOS 27** (24B156), still being worked on
+- **iOS 27** (24B156): in active development
+- **iOS 16.5** (20F66): **discontinued**. It stays here as it is and gets no more updates or fixes.
 
 **Only for the Galaxy S8+ (SM-G955F).** Do not flash it on any other phone.
 
@@ -15,7 +15,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 
 ## What works (one SM-G955F, December 2026)
 
-| Area | iOS 16.5 | iOS 27 |
+| Area | iOS 16.5 (discontinued) | iOS 27 |
 |---|---|---|
 | **Home screen, gestures** | **Works** | **Works**; a few app icons are drawn wrong |
 | **CPU** | **Works**, 8 cores | **Works**, 8 cores |
@@ -50,7 +50,7 @@ For iOS 27 also:
 
 ## Where things are
 
-**iOS 16.5** is the repository itself: [devices/dream2lte/README.md](devices/dream2lte/README.md) has the details and build notes.
+**iOS 16.5** (discontinued) is the repository itself: [devices/dream2lte/README.md](devices/dream2lte/README.md) has the details and build notes.
 
 **iOS 27** is in [ios27/](ios27):
 

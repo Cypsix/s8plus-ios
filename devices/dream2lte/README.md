@@ -1,5 +1,7 @@
 # Galaxy S8+ (`dream2lte`, SM-G955F, Exynos 8895)
 
+**Discontinued:** the iOS 16.5 port gets no more updates or fixes; work goes on with [iOS 27](../../README.md).
+
 iOS 16.5 (20F66) on the Galaxy S8+. **It runs**: tested on one phone, an SM-G955F, in December 2026. Android's BOOT and SYSTEM partitions are replaced and USERDATA is erased for iOS's data; keep a backup.
 
 What it is built from, and for what: [Credits](../../README.md#credits).
