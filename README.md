@@ -26,7 +26,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 | **Vibration, flashlight** | **Works** | **Works** |
 | **Rotation sensors** | **Works** | **Works** |
 | **Screen brightness** | – | **Works**; no automatic brightness |
-| **Video playback** | – | **Partial**: hardware decoder runs, not smooth yet |
+| **Video playback** | – | **Works**, smooth, with the phone's own video decoder |
 | **Front camera** | **Works** | **Works** |
 | **Video recording** | **Partial**: saving takes very long | not tested |
 | **Microphone** | **Broken**: loud hiss | **Broken**: loud hiss |
