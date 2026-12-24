@@ -28,7 +28,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 | **Wi-Fi, Bluetooth** | **Works**, Bluetooth audio too | **Works** |
 | **Speaker** | **Works**; the earpiece plays along, quietly | **Works** |
 | **Vibration, flashlight** | **Works** | **Works** |
-| **Sensors** | **Works**: rotation | **Partial**: rotation, compass and light sensor work; the proximity sensor is not done yet |
+| **Sensors** | **Works**: rotation | **Works**: rotation, compass, light and proximity sensor |
 | **Screen brightness** | – | **Works**, automatic brightness too |
 | **Video playback** | – | **Works**, smooth, with the phone's own video decoder |
 | **Front camera** | **Works** | **Works** |
@@ -54,6 +54,7 @@ For iOS 27 also:
 - the instructions iOS 27 needs and these processor cores lack (ARMv8.1 atomics, half precision, RDM), done in software;
 - the Metal driver's changes for the Mali-G71, and the phone's own video decoder;
 - the microphone, and automatic brightness from the phone's light sensor;
+- the proximity sensor, for apps that ask for it (a small test app is in `ios27/userland/proxtest`);
 - apps get motion and compass data without Apple's motion chip, from the phone's own sensors;
 - libraries for SpringBoard, the window server, sound, brightness and Bluetooth.
 

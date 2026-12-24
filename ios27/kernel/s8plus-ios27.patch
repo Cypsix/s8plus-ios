@@ -15549,10 +15549,10 @@ index e8ab399fe..954c88c36 100644
  	if (panel_sleep) {
 diff --git a/bsd/dev/hakios.ssp.c b/bsd/dev/hakios.ssp.c
 new file mode 100644
-index 000000000..1c22d55bc
+index 000000000..7c4312908
 --- /dev/null
 +++ b/bsd/dev/hakios.ssp.c
-@@ -0,0 +1,3188 @@
+@@ -0,0 +1,3241 @@
 +#define HAKIOS_SOC_FIXED
 +/*
 + * Sensor hub driver for the Galaxy S9 (starlte, Exynos 9810).
@@ -18102,10 +18102,50 @@ index 000000000..1c22d55bc
 +static char console_cmd[64];
 +static void console_do(void);
 +
++/*
++ * The S8+'s proximity sensor (a TMD4906 behind the hub) is on only while iOS asks for it (SweetHIDSensors.cpp): off at the start, off in
++ * between. Before each time it is switched on, the hub is told from which reading on something is near and below which it is far again,
++ * as Samsung's driver does (ssp_sysfs.c enable_sensor(); the values: ssp.h, TMD4906 with PROX_AUTOCAL_AMS).
++ */
++static volatile bool prox_wanted;
++
++void
++hakios_ssp_proximity(bool on)
++{
++	if (!is_8895) {
++		return;
++	}
++	lck_mtx_lock(&shub_lock);
++	if (!rates_made) {
++		rates_to_boot_locked();
++	}
++	prox_wanted = on;
++	rate_pending |= 1ull << SSP_PROXIMITY;
++	lck_mtx_unlock(&shub_lock);
++}
++
++static void
++prox_thresholds(void)
++{
++	static const uint16_t level[4] = { 2400, 1600, 16368, 1000 };
++	uint8_t b[8];
++
++	for (int i = 0; i < 4; i++) {
++		b[2 * i] = (uint8_t)(level[i] >> 8);
++		b[2 * i + 1] = (uint8_t)level[i];
++	}
++	if (!ssp_cmd(SSP_SET_PROX_THRESHOLD, SSP_AP2HUB_WRITE, 0, b, sizeof(b))) {
++		say("shub: the proximity sensor's limits: NOT taken\n");
++	}
++}
++
 +/* the rate step 6 reads a sensor at: shub_ms, but 200 ms for light, proximity and pressure */
 +static uint32_t
 +boot_ms(uint8_t id)
 +{
++	if (is_8895 && id == SSP_PROXIMITY) {
++		return prox_wanted ? 200 : 0;
++	}
 +	return id == SSP_LIGHT || id == SSP_PROXIMITY || id == SSP_PRESSURE ? 200 : period_ms;
 +}
 +
@@ -18137,6 +18177,9 @@ index 000000000..1c22d55bc
 +			continue;
 +		}
 +		ms = want[id] == HAKIOS_SENSOR_RATE_BOOT ? boot_ms(id) : want[id];
++		if (is_8895 && id == SSP_PROXIMITY && ms == (((ssp.enabled >> id) & 1) != 0 ? 200u : 0u)) {
++			continue;               /* as it is already */
++		}
 +		if (ms == 0) {
 +			if ((ssp.enabled & (1ull << id)) && ssp_cmd(SSP_SENSOR_REMOVE, SSP_AP2HUB_WRITE, 0, b, 5)) {
 +				ssp.enabled &= ~(1ull << id);
@@ -18153,6 +18196,9 @@ index 000000000..1c22d55bc
 +			if (ssp_cmd(SSP_SENSOR_REMOVE, SSP_AP2HUB_WRITE, 0, b, 5)) {
 +				ssp.enabled &= ~(1ull << id);
 +			}
++		}
++		if (is_8895 && id == SSP_PROXIMITY) {
++			prox_thresholds();
 +		}
 +		say("shub: sensor %u every %u ms (asked by user space): %s\n", id, ms, sensor_on(id, ms) ? "on" : "NOT taken");
 +	}
@@ -18173,6 +18219,13 @@ index 000000000..1c22d55bc
 +
 +		if (id >= 32 || !(want_sensors & (1u << id)) || !(ssp.found & (1ull << id))) {
 +			continue;
++		}
++		if (ms == 0) {
++			say("shub: 6: sensor %u there, off until iOS asks for it\n", id);
++			continue;
++		}
++		if (is_8895 && id == SSP_PROXIMITY) {
++			prox_thresholds();
 +		}
 +		say("shub: 6: sensor %u on, every %u ms: %s\n", id, ms, sensor_on(id, ms) ? "taken" : "NOT taken");
 +	}
@@ -19784,7 +19837,7 @@ index 988535ccd..8c141c41b 100644
 +
 +#include "dream_haptic.h"
 diff --git a/bsd/dev/starlte_overlay.c b/bsd/dev/starlte_overlay.c
-index c40ed52ed..b0212e0e8 100644
+index c40ed52ed..4e43c6545 100644
 --- a/bsd/dev/starlte_overlay.c
 +++ b/bsd/dev/starlte_overlay.c
 @@ -22,6 +22,7 @@
@@ -19977,7 +20030,7 @@ index c40ed52ed..b0212e0e8 100644
  /* The overlay CRC from the last install, or 0. */
  static uint32_t
  so_stamp(vfs_context_t ctx)
-@@ -103,19 +243,205 @@ so_stamp(vfs_context_t ctx)
+@@ -103,19 +243,206 @@ so_stamp(vfs_context_t ctx)
  	return err ? 0 : v;
  }
  
@@ -20144,6 +20197,7 @@ index c40ed52ed..b0212e0e8 100644
 +}
 +
 +static void so_install(void);
++static bool so_new_app;
 +
  void
  starlte_overlay_install(void)
@@ -20154,7 +20208,7 @@ index c40ed52ed..b0212e0e8 100644
 +		so_apps = true;
 +		so_apps_new = 0;
 +		so_install();
-+		if (so_apps_new != 0) {
++		if (so_apps_new != 0 || so_new_app) {
 +			so_each_name("/private/var/mobile/Containers/Data/InternalDaemon", vfs_context_kernel(), so_forget_apps);
 +		}
 +		so_apps = false;
@@ -20183,7 +20237,7 @@ index c40ed52ed..b0212e0e8 100644
  	vnode_t dev = NULLVP;
  	int err = vnode_open(SO_DEV, FREAD, 0, 0, &dev, ctx);
  	if (err) {
-@@ -130,7 +456,7 @@ starlte_overlay_install(void)
+@@ -130,7 +457,7 @@ starlte_overlay_install(void)
  		goto out;
  	}
  	if (memcmp(blk, "SBSTORE1", 8) != 0) {
@@ -20192,7 +20246,7 @@ index c40ed52ed..b0212e0e8 100644
  		goto out;
  	}
  	uint32_t count = *(uint32_t *)(blk + 12);
-@@ -175,13 +501,27 @@ starlte_overlay_install(void)
+@@ -175,13 +502,36 @@ starlte_overlay_install(void)
  		char path[sizeof(e->path) + 1];
  		memcpy(path, e->path, sizeof(e->path));
  		path[sizeof(e->path)] = 0;
@@ -20209,6 +20263,15 @@ index c40ed52ed..b0212e0e8 100644
  			continue;
  		}
 -		uint32_t want = (e->size + SO_BLOCK - 1) & ~(SO_BLOCK - 1);
++		if (so_dream && !so_apps && !so_new_app && strncmp(path, "/Applications/", 14) == 0 && (e->mode & 0170000) == 0040000) {
++			vnode_t there = NULLVP;         /* an application of ours that is not on the phone yet: iOS lists its apps anew */
++
++			if (vnode_open(path, FREAD, 0, 0, &there, ctx) == 0) {
++				(void)vnode_close(there, FREAD, ctx);
++			} else {
++				so_new_app = true;
++			}
++		}
 +		if ((e->mode & 0170000) == 0040000) {   /* a directory (S_IFDIR): made if it is not there, its mode set */
 +			err = so_make_dir(path, e->mode, ctx);
 +			if (err) {
@@ -20222,7 +20285,7 @@ index c40ed52ed..b0212e0e8 100644
  		if (want > data_len) {
  			if (data) {
  				kfree_data(data, data_len);
-@@ -194,6 +534,13 @@ starlte_overlay_install(void)
+@@ -194,6 +544,13 @@ starlte_overlay_install(void)
  				break;
  			}
  		}
@@ -20236,7 +20299,7 @@ index c40ed52ed..b0212e0e8 100644
  		err = e->size ? so_read(dev, ctx, data, e->size, SO_STORE_OFF + ov_off + e->offset) : 0;
  		uint32_t crc = err ? 0 : crc32(0, data, e->size);
  		if (err || crc != e->crc) {
-@@ -203,8 +550,10 @@ starlte_overlay_install(void)
+@@ -203,8 +560,10 @@ starlte_overlay_install(void)
  			continue;
  		}
  		err = so_write_file(path, e->mode, data, e->size, ctx);
@@ -20249,7 +20312,7 @@ index c40ed52ed..b0212e0e8 100644
  		if (err) {
  			failed++;
  		} else {
-@@ -215,6 +564,7 @@ starlte_overlay_install(void)
+@@ -215,6 +574,7 @@ starlte_overlay_install(void)
  		char text[9];
  		snprintf(text, sizeof(text), "%08x", ov_crc);
  		(void)so_write_file(SO_STAMP, 0644, text, 8, ctx);
@@ -20257,7 +20320,7 @@ index c40ed52ed..b0212e0e8 100644
  	}
  	printf("STARLTE OVERLAY: overlay %08x: %u files written, %u failed\n", ov_crc, written, failed);
  out:
-@@ -230,3 +580,49 @@ out:
+@@ -230,3 +590,49 @@ out:
  	(void)vnode_close(dev, FREAD, ctx);
  }
  #endif /* ARM64_BOARD_CONFIG_STARLTE */
@@ -21298,7 +21361,7 @@ index 000000000..91c4d20da
 +#endif /* _SYS_HAKIOS_MAX98506_H_ */
 diff --git a/bsd/sys/sweet_board.h b/bsd/sys/sweet_board.h
 new file mode 100644
-index 000000000..12161cf66
+index 000000000..2e86958ba
 --- /dev/null
 +++ b/bsd/sys/sweet_board.h
 @@ -0,0 +1,60 @@
@@ -21336,10 +21399,10 @@ index 000000000..12161cf66
 +		{ "abox", 8 }, { "max98506", 3 },
 +		{ "wifi_pcie", 6 }, { "brcmfmac", 8 }, { "wifi_delay", 12 },
 +		/* Bluetooth, all of it, its counts every 60 s; the sensor hub, all of it, a line for each sensor every 60 s;
-+		 * shub_sensors: accelerometer 1, gyroscope 2, magnetometer 0x10, light 0x200 (kern.hakios.lux); shub_hid: the first
++		 * shub_sensors: accelerometer 1, gyroscope 2, magnetometer 0x10, light 0x200 (kern.hakios.lux), proximity 0x80; shub_hid: the first
 +		 * two and the magnetometer (0x40) for iOS, and what iOS asks of them said (8) */
 +		{ "bt", 7 }, { "bt_census", 60 },
-+		{ "shub", 6 }, { "shub_say", 60 }, { "shub_sensors", 0x213 }, { "shub_hid", 0x4B },
++		{ "shub", 6 }, { "shub_say", 60 }, { "shub_sensors", 0x293 }, { "shub_hid", 0x6B },
 +	};
 +	uint32_t safe = 0;
 +
@@ -23096,7 +23159,7 @@ index 000000000..3ae9fd6d6
 +
 +#endif /* HAKIOS_SWEETSURF_USE_H */
 diff --git a/iokit/Kernel/arm/hid/SweetHIDSensors.cpp b/iokit/Kernel/arm/hid/SweetHIDSensors.cpp
-index f9476c613..7f4a5e94c 100644
+index f9476c613..af164428d 100644
 --- a/iokit/Kernel/arm/hid/SweetHIDSensors.cpp
 +++ b/iokit/Kernel/arm/hid/SweetHIDSensors.cpp
 @@ -9,7 +9,7 @@
@@ -23116,18 +23179,57 @@ index f9476c613..7f4a5e94c 100644
  }
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wdocumentation"
-@@ -96,7 +97,9 @@ sensors_mask(void)
+@@ -75,6 +76,7 @@ extern "C" {
+ extern "C" {
+ /* the hub's driver calls `tap` with every sample it also queues for /dev/hakios-sensors (its thread; bsd/dev/hakios.ssp.c) */
+ void hakios_ssp_tap(void (*tap)(const struct hakios_sensor_sample *));
++void hakios_ssp_proximity(bool on);     /* the S8+'s sensor on or off */
+ }
+ 
+ /* the HAKIOS_SENSOR_* behind a bit of the mask */
+@@ -96,7 +98,9 @@ sensors_mask(void)
  {
  	uint32_t mask = 0;
  
 -	PE_parse_boot_argn("shub_hid", &mask, sizeof(mask));
 +	if (!PE_parse_boot_argn("shub_hid", &mask, sizeof(mask)) && hakios_dream) {
-+		mask = SENSORS_ACCEL | SENSORS_GYRO | SENSORS_COMPASS | SENSORS_LOG;    /* (the boot line has no room for it) */
++		mask = SENSORS_ACCEL | SENSORS_GYRO | SENSORS_COMPASS | SENSORS_PROXIMITY | SENSORS_LOG;    /* (the boot line has no room for it) */
 +	}
  	return mask;
  }
  
-@@ -398,11 +401,15 @@ SweetHIDGyroscope::start(IOService *provider)
+@@ -210,16 +214,30 @@ protected:
+ };
+ OSDefineMetaClassAndStructors(SweetHIDAmbientLight, SweetHIDEnvironment);
+ 
++/*
++ * The S8+: iOS says in "DetectionMode" what it wants of the sensor (backboardd 24B156: 0 nothing, 1 passive, 2 active, 3 pocket,
++ * 4 monitoring, 5 passivePocket). 2 is a call's and an app's that monitors proximity; the others are the lock screen's, where "near" makes
++ * iOS ignore the touch screen. Only 2 is answered: the sensor is on during it and off otherwise, and a "near" never outlives it. A reading
++ * that is wrong can so never keep the owner out of the phone.
++ */
++#define PROXIMITY_MODE_ACTIVE   2u
++
+ class SweetHIDProximity : public SweetHIDEnvironment {
+ 	OSDeclareDefaultStructors(SweetHIDProximity);
+ public:
+ 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE;
+ protected:
+ 	virtual int judge(const struct hakios_sensor_sample *s, uint64_t now_us, IOHIDEvent **event) APPLE_KEXT_OVERRIDE;
+ 	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return SHUB_HID_USAGE_PROXIMITY; }
+ 	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 6; }
+ 	virtual UInt32 getReportInterval() APPLE_KEXT_OVERRIDE { return 200000; }
+ 	struct shub_hid_prox fProx;
++	void post(uint32_t mask, const char *why);
++	IOLock *fOrder;                 /* held from what is decided to its event: none overtakes another */
++	uint32_t fMode;                 /* these four: fLock is held */
++	bool fActive, fKnown, fNear;
++	uint32_t fTold;
+ };
+ OSDefineMetaClassAndStructors(SweetHIDProximity, SweetHIDEnvironment);
+ 
+@@ -398,11 +416,15 @@ SweetHIDGyroscope::start(IOService *provider)
  IOHIDEvent *
  SweetHIDGyroscope::make(const struct hakios_sensor_sample *s)
  {
@@ -23145,7 +23247,106 @@ index f9476c613..7f4a5e94c 100644
  	}
  	return IOHIDEvent::gyroEvent(s->time, v[0], v[1], v[2]);
  }
-@@ -581,6 +588,11 @@ SweetHIDCompass::judge(const struct hakios_sensor_sample *s, uint64_t now_us __u
+@@ -529,7 +551,8 @@ SweetHIDAmbientLight::judge(const struct hakios_sensor_sample *s, uint64_t now_u
+ bool
+ SweetHIDProximity::start(IOService *provider)
+ {
+-	if (!startEnvironment(provider, SENSORS_PROXIMITY, "proximity sensor", kIOHIDEventTypeProximity, false)) {
++	fOrder = IOLockAlloc();
++	if (fOrder == NULL || !startEnvironment(provider, SENSORS_PROXIMITY, "proximity sensor", kIOHIDEventTypeProximity, false)) {
+ 		return false;
+ 	}
+ 	/* backboardd takes a proximity sensor only when it is the one at the top (iOS 16.5's inject.c, from its binaries) */
+@@ -550,6 +573,27 @@ SweetHIDProximity::judge(const struct hakios_sensor_sample *s, uint64_t now_us _
+ 		fProx.have = false;
+ 		return kInvalid;
+ 	}
++	if (hakios_dream) {
++		/* judged and sent here: under the lock, so that nothing "near" is sent after the mode has ended */
++		bool send;
++
++		IOLockLock(fOrder);
++		IOLockLock(fLock);
++		send = fActive && (!fKnown || fNear != (mask != 0));
++		if (send) {
++			fKnown = true;
++			fNear = mask != 0;
++		}
++		IOLockUnlock(fLock);
++		if (send) {
++			if (fTold++ < 60) {
++				IOLog("SWEET HID: proximity: %s (reading %d)\n", mask ? "NEAR" : "far", s->v[1]);
++			}
++			post(mask, NULL);
++		}
++		IOLockUnlock(fOrder);
++		return kSkip;
++	}
+ 	if (!shub_hid_prox_due(&fProx, mask)) {
+ 		return kSkip;
+ 	}
+@@ -562,6 +606,60 @@ SweetHIDProximity::judge(const struct hakios_sensor_sample *s, uint64_t now_us _
+ 	return kSend;
+ }
+ 
++void
++SweetHIDProximity::post(uint32_t mask, const char *why)
++{
++	IOHIDEvent *event = IOHIDEvent::proximityEvent(mach_absolute_time(), (IOHIDProximityDetectionMask)mask, 0);
++
++	if (why != NULL && fTold++ < 60) {
++		IOLog("SWEET HID: proximity: %s\n", why);
++	}
++	if (event != NULL) {
++		dispatchEvent(event);
++		event->release();
++	}
++}
++
++IOReturn
++SweetHIDProximity::setProperties(OSObject *properties)
++{
++	IOReturn result = SweetHIDEnvironment::setProperties(properties);
++	OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
++	OSNumber *number = dict != NULL ? OSDynamicCast(OSNumber, dict->getObject("DetectionMode")) : NULL;
++	bool was, now, known, near;
++	uint32_t mode;
++
++	if (!hakios_dream || number == NULL) {
++		return result;
++	}
++	mode = number->unsigned32BitValue();
++	now = mode == PROXIMITY_MODE_ACTIVE;
++	IOLockLock(fOrder);
++	IOLockLock(fLock);
++	was = fActive;
++	known = fKnown;
++	near = fNear;
++	fActive = now;
++	if (!now) {
++		fKnown = fNear = false;
++	}
++	if (mode != fMode && fTold++ < 60) {
++		IOLog("SWEET HID: proximity: iOS asks for mode %u (was %u): the sensor %s\n", mode, fMode, now ? "on" : "off");
++	}
++	fMode = mode;
++	IOLockUnlock(fLock);
++	if (was != now) {
++		hakios_ssp_proximity(now);
++	}
++	if (was && !now && known && near) {
++		post(0, "the mode ended while near: far");
++	} else if (was && now && known) {
++		post(near ? SHUB_HID_PROX_RECEIVER : 0, NULL);          /* asked again: how it is */
++	}
++	IOLockUnlock(fOrder);
++	return result;
++}
++
+ bool
+ SweetHIDCompass::start(IOService *provider)
+ {
+@@ -581,6 +679,11 @@ SweetHIDCompass::judge(const struct hakios_sensor_sample *s, uint64_t now_us __u
  	int32_t ut[3];
  	uint32_t accuracy;
  
