@@ -28,7 +28,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 | **Wi-Fi, Bluetooth** | **Works**, Bluetooth audio too | **Works** |
 | **Speaker** | **Works**; the earpiece plays along, quietly | **Works** |
 | **Vibration, flashlight** | **Works** | **Works** |
-| **Rotation sensors** | **Works** | **Works** |
+| **Sensors** | **Works**: rotation | **Partial**: the gyroscope works, the others are not tested or not done yet |
 | **Screen brightness** | – | **Works**; no automatic brightness |
 | **Video playback** | – | **Works**, smooth, with the phone's own video decoder |
 | **Front camera** | **Works** | **Works** |
