@@ -8,6 +8,7 @@ home screen, touch, GPU, Wi-Fi, Bluetooth, sound and the front camera.
 - **Full S8+ page (what works, limits, how it is built):** [devices/dream2lte/README.md](devices/dream2lte/README.md)
 - **Not a ready-made download.** You need your own iPhone X iOS 16.5 IPSW. Samsung's Wi-Fi and sensor firmware is
   downloaded for you by `devices/dream2lte/get-firmware.sh`; neither it nor anything of Apple's is stored in here. This published tree has not been built and flashed in exactly this form yet.
+- **iOS 27 on the S8+ is being worked on:** sources and state in [ios27/README.md](ios27/README.md). Not a release.
 - **It replaces Android** and erases USERDATA. Back up BOOT, SYSTEM and EFS in TWRP first.
 
 ## Galaxy S8+ status (one SM-G955F, December 2026)

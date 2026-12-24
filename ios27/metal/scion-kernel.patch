@@ -1,0 +1,433 @@
+diff --git a/mali-metal/src/air.c b/mali-metal/src/air.c
+index 2b05e6c0..f35e9e2d 100644
+--- a/mali-metal/src/air.c
++++ b/mali-metal/src/air.c
+@@ -83,6 +83,18 @@ mm_air_constant_sizes(const struct mm_air_function *fn, uint32_t sizes[MM_MAX_BU
+       memset(sizes, 0, MM_MAX_BUFFERS * sizeof(*sizes));
+ }
+ 
++/* (S8+) the sampler descriptors the function reaches: the last sampler it names + 1. The compiler's count is that of the
++ * textures, and a function's own samplers (after the API's) can be past it. */
++static unsigned
++mm_air_sampler_slots(const struct mm_air_function *fn)
++{
++   unsigned n = 0;
++   for (unsigned i = 0; fn && i < fn->info.num_resources; i++)
++      if (fn->info.resources[i].kind == AIR_RESOURCE_SAMPLER && fn->info.resources[i].index < MM_MAX_SAMPLERS)
++         n = MAX2(n, fn->info.resources[i].index + 1);
++   return n;
++}
++
+ /* P7: what the function's loads reach of each constant buffer, out of the NIR the Bifrost compiler is handed.
+  * Phone 1's P5 spindump (10 Dec): 9 of the 10 constant copies of an idle frame were still "unbounded" -- Core
+  * Animation's uniforms reached through a pointer (`constant T *`), which has no air.buffer_size -- each copying 64
+@@ -811,6 +823,36 @@ mm_lower_tex_queries(nir_shader *nir, const char *entry, int *table, uint32_t *t
+    return true;
+ }
+ 
++/* (S8+) A compile takes two to three seconds of a fast core here. One that a worker makes ahead of its use (CoreAnimation's own,
++ * while the frames are drawn with the general shader) runs at the utility QoS meanwhile, on the small cores: the render
++ * thread (no QoS) and a main thread, which wait for theirs, are left as they are. */
++#ifdef __APPLE__
++#include <pthread.h>
++#include <pthread/qos.h>
++static qos_class_t
++mm_compile_quiet(void)
++{
++   const qos_class_t q = pthread_main_np() ? QOS_CLASS_UNSPECIFIED : qos_class_self();
++   if (q != QOS_CLASS_DEFAULT && q != QOS_CLASS_USER_INITIATED && q != QOS_CLASS_USER_INTERACTIVE)
++      return QOS_CLASS_UNSPECIFIED;
++   return pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) == 0 ? q : QOS_CLASS_UNSPECIFIED;
++}
++static void
++mm_compile_loud(qos_class_t q)
++{
++   if (q != QOS_CLASS_UNSPECIFIED)
++      (void)pthread_set_qos_class_self_np(q, 0);
++}
++#else
++#define mm_compile_quiet() 0
++#define mm_compile_loud(q) ((void)(q))
++#endif
++
++static bool mm_compile_air_linked_(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
++                                   const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
++                                   const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
++                                   unsigned num_linked, struct mm_shader *out, unsigned *quiet);
++
+ bool
+ mm_compile_air(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
+                const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+@@ -824,6 +866,19 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
+                       const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
+                       const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
+                       unsigned num_linked, struct mm_shader *out)
++{
++   unsigned quiet = 0;
++   const bool ok = mm_compile_air_linked_(dev, fn, vs_fn, vs_layout, vs_layout_out, rt_formats, linked, num_linked, out,
++                                          &quiet);
++   mm_compile_loud(quiet);
++   return ok;
++}
++
++static bool
++mm_compile_air_linked_(struct mm_device *dev, const struct mm_air_function *fn, const struct mm_air_function *vs_fn,
++                      const struct pan_varying_layout *vs_layout, struct pan_varying_layout *vs_layout_out,
++                      const enum pipe_format *rt_formats, const struct mm_air_function *const *linked,
++                      unsigned num_linked, struct mm_shader *out, unsigned *quiet)
+ {
+    const uint64_t gpu_id = dev->gpu->gpu_id;
+    const mesa_shader_stage stage = fn->stage;
+@@ -899,6 +954,7 @@ mm_compile_air_linked(struct mm_device *dev, const struct mm_air_function *fn, c
+    if (!hit) {
+       if (mm_shader_cache_only_miss(fn->entry))
+          goto fail;
++      *quiet = mm_compile_quiet();
+       void *ctx = ralloc_context(NULL);
+       struct air_shader_info info;
+       nir_shader *nir = mm_air_translate(ctx, fn, linked, num_linked, &info);
+@@ -1083,6 +1139,7 @@ compiled:
+       out->info.attribute_count =
+          util_last_bit64((out->info.attributes_read & VERT_BIT_GENERIC_ALL) >> VERT_ATTRIB_GENERIC0);
+    }
++   out->info.sampler_count = MAX2(out->info.sampler_count, mm_air_sampler_slots(fn));
+    pan_pack(&out->rsd, RENDERER_STATE, cfg) {
+       pan_shader_prepare_rsd(&out->info, out->code, &cfg);
+    }
+@@ -1240,6 +1297,7 @@ compiled:;
+    out->cs.code_size = code_size;
+    util_dynarray_fini(&binary);
+    /* panvk_shader_upload's RSD of a compute shader */
++   out->cs.info.sampler_count = MAX2(out->cs.info.sampler_count, mm_air_sampler_slots(fn));
+    pan_pack(&out->cs.rsd, RENDERER_STATE, cfg) {
+       pan_shader_prepare_rsd(&out->cs.info, out->cs.code, &cfg);
+    }
+diff --git a/mali-metal/src/drm_gpu.c b/mali-metal/src/drm_gpu.c
+index 04f75174..97cc42ea 100644
+--- a/mali-metal/src/drm_gpu.c
++++ b/mali-metal/src/drm_gpu.c
+@@ -41,7 +41,7 @@
+ #define MM_DRM_MMAP_IS_ADDRESS 1
+ #endif
+ 
+-#define MM_DRM_MAX_INFLIGHT 512
++#define MM_DRM_MAX_INFLIGHT 1024 /* (8 command buffers of 66 passes and more: the kernel's queue holds as many) */
+ /* StarbiteMali's IMPORT_HOST: a start and a length on 16 KiB (the kernel's page) */
+ #define MM_DRM_IMPORT_PAGE_MASK 16383u
+ 
+@@ -422,8 +422,10 @@ drm_submit(void *impl, uint64_t vtc_jc, uint64_t frag_jc, uint64_t *seqno)
+       struct drm_panfrost_submit s = {
+          .jc = vtc_jc,
+          .out_sync = vtc_out,
++         /* the buffers are named once, by the fragment chain after it (the later number holds for both; a buffer closed
++          * meanwhile is kept by the kernel until every chain given by then is done, named or not) */
+          .bo_handles = (uintptr_t)handles,
+-         .bo_handle_count = g->nr_bos,
++         .bo_handle_count = frag_jc ? 0 : g->nr_bos,
+       };
+       const int r = drmIoctl(g->fd, DRM_IOCTL_PANFROST_SUBMIT, &s);
+       g->stats.last_submit_vtc = r;
+diff --git a/mali-metal/src/encoder.c b/mali-metal/src/encoder.c
+index 5b494b74..f50f69ff 100644
+--- a/mali-metal/src/encoder.c
++++ b/mali-metal/src/encoder.c
+@@ -1980,7 +1980,7 @@ mm_pipeline_counts(const struct mm_pipeline *p, uint32_t *fs_textures, uint32_t
+    if (fs_textures)
+       *fs_textures = MIN2(p->fs.info.texture_count, MM_MAX_TEXTURES);
+    if (fs_samplers)
+-      *fs_samplers = MIN2(p->fs.info.sampler_count, MM_MAX_TEXTURES);
++      *fs_samplers = MIN2(p->fs.info.sampler_count, MM_MAX_SAMPLERS);
+ }
+ 
+ void
+@@ -1989,7 +1989,7 @@ mm_pipeline_vs_counts(const struct mm_pipeline *p, uint32_t *vs_textures, uint32
+    if (vs_textures)
+       *vs_textures = MIN2(p->vs.info.texture_count, MM_MAX_TEXTURES);
+    if (vs_samplers)
+-      *vs_samplers = MIN2(p->vs.info.sampler_count, MM_MAX_TEXTURES);
++      *vs_samplers = MIN2(p->vs.info.sampler_count, MM_MAX_SAMPLERS);
+ }
+ 
+ /* The whole of an image's memory (every level; a view's image is its texture's). */
+@@ -2531,19 +2531,23 @@ mm_pass_draw(struct mm_pass *pass, const struct mm_draw *d)
+       const bool strip = d->primitive == MM_PRIM_LINE_STRIP || d->primitive == MM_PRIM_TRIANGLE_STRIP;
+       const uint32_t restart = d->index_size == 2 ? UINT16_MAX : UINT32_MAX;
+       uint32_t lo = UINT32_MAX, hi = 0;
+-      for (uint32_t i = 0; i < d->vertex_count; i++) {
+-         uint32_t v;
+-         if (d->index_size == 2) {
+-            uint16_t h;
+-            memcpy(&h, (const char *)d->index_cpu + 2 * i, 2);
+-            v = h;
+-         } else {
+-            memcpy(&v, (const char *)d->index_cpu + 4 * i, 4);
++      /* The buffer may be a write-combined mapping (not cached: each load goes to memory, some 200 ns on an Exynos 8895,
++       * where this loop was a millisecond of a frame): taken a kilobyte at a time, by memcpy's widest loads. */
++      union {
++         uint16_t h[512];
++         uint32_t w[256];
++      } part;
++      const uint32_t most = sizeof(part) / d->index_size;
++      for (uint32_t at = 0; at < d->vertex_count; at += most) {
++         const uint32_t n = MIN2(d->vertex_count - at, most);
++         memcpy(&part, (const char *)d->index_cpu + (uint64_t)at * d->index_size, (size_t)n * d->index_size);
++         for (uint32_t i = 0; i < n; i++) {
++            const uint32_t v = d->index_size == 2 ? part.h[i] : part.w[i];
++            if (strip && v == restart)
++               continue;
++            lo = MIN2(lo, v);
++            hi = MAX2(hi, v);
+          }
+-         if (strip && v == restart)
+-            continue;
+-         lo = MIN2(lo, v);
+-         hi = MAX2(hi, v);
+       }
+       if (lo > hi)
+          return true; /* restarts only: nothing to draw */
+diff --git a/native-metal/include/mm_objects.h b/native-metal/include/mm_objects.h
+index 79827c1f..1031c285 100644
+--- a/native-metal/include/mm_objects.h
++++ b/native-metal/include/mm_objects.h
+@@ -148,7 +148,7 @@ uint64_t mm_objects_background(struct NmbDevice *);
+ uint64_t mm_objects_backgrounds(struct NmbDevice *);
+ /* the resource cache's size, and the idle trims' floors: the first keeps a close's worth of textures (P9; P8 kept
+  * 8 MiB and a close after a few seconds' sit made 50 to 80 textures again), the deep one what P8's did */
+-#define MM_RES_CACHE_LIMIT_DEFAULT (48ull << 20)
++#define MM_RES_CACHE_LIMIT_DEFAULT (96ull << 20) /* (48 MiB until 23 December 2026: full all the time on the S8+, whose new textures cost the frame 0.7 ms each) */
+ #define MM_IDLE_KEEP_PASS_DEFAULT (16ull << 20)
+ #define MM_IDLE_KEEP_RES_DEFAULT (48ull << 20)
+ #define MM_IDLE_DEEP_MS_DEFAULT 60000u
+diff --git a/native-metal/include/mm_pass.h b/native-metal/include/mm_pass.h
+index 4c8bdbca..9ec3111f 100644
+--- a/native-metal/include/mm_pass.h
++++ b/native-metal/include/mm_pass.h
+@@ -69,6 +69,8 @@ struct mm_draw_zs {
+ #define MM_MAX_BUFFERS 31
+ /* Fragment textures and samplers a draw binds, by Metal index (CoreAnimation's functions sample at most a few) */
+ #define MM_MAX_TEXTURES 16
++/* (S8+) the API's sixteen and a function's own (`constexpr sampler`) past them: RenderBox's uber_fragment has its 17th */
++#define MM_MAX_SAMPLERS 32
+ struct mm_buffer_binding {
+    uint64_t gpu;
+    const void *cpu;
+@@ -83,10 +85,10 @@ struct mm_draw {
+    uint64_t vertex_buffer_size[4];
+    const void *vertex_bytes[4]; /* setVertexBytes: data the pass copies, where vertex_buffers[] is 0 */
+    struct mm_image *textures[MM_MAX_TEXTURES];
+-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
++   struct mm_sampler *samplers[MM_MAX_SAMPLERS];
+    uint32_t texture_count, sampler_count;
+    struct mm_image *vs_textures[MM_MAX_TEXTURES];
+-   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
++   struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
+    uint32_t vs_texture_count, vs_sampler_count;
+    double viewport[6]; /* MTLViewport: x, y, width, height, znear, zfar (width 0: the whole target) */
+    uint32_t scissor[4]; /* x, y, width, height (width 0: none) */
+@@ -150,10 +152,10 @@ struct mm_dispatch {
+    uint32_t threadgroup_length; /* setThreadgroupMemoryLength:atIndex:0 */
+    struct mm_buffer_binding buffers[MM_MAX_BUFFERS];
+    struct mm_image *textures[MM_MAX_TEXTURES];
+-   struct mm_sampler *samplers[MM_MAX_TEXTURES];
++   struct mm_sampler *samplers[MM_MAX_SAMPLERS];
+    uint32_t texture_count, sampler_count;
+    struct mm_image *vs_textures[MM_MAX_TEXTURES];
+-   struct mm_sampler *vs_samplers[MM_MAX_TEXTURES];
++   struct mm_sampler *vs_samplers[MM_MAX_SAMPLERS];
+    uint32_t vs_texture_count, vs_sampler_count;
+    uint32_t written; /* bit n: textures[n] is a texture the caller bound, one a kernel may write (MM_VISIBLE) */
+ };
+diff --git a/native-metal/include/mm_shader.h b/native-metal/include/mm_shader.h
+index 82497fbd..246ae879 100644
+--- a/native-metal/include/mm_shader.h
++++ b/native-metal/include/mm_shader.h
+@@ -57,7 +57,7 @@ struct mm_own_sampler {
+  * index the translator gave each, past the API's; states[] their states). False, with the error set, for a state
+  * this GPU cannot sample with. */
+ bool mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
+-                              struct mm_own_sampler states[16 /* MM_MAX_TEXTURES */]);
++                              struct mm_own_sampler states[32 /* MM_MAX_SAMPLERS */]);
+ /* A function's API bindings, for host tools that bind something at each (mm-pipelines' draws): buffers (constant and
+  * device), sampled textures (one_d: a 1D texture) and the API's samplers; its own samplers, threadgroup memory and
+  * storage images are not listed. Returns how many were written to out (at most max). */
+diff --git a/native-metal/src/device/cache.c b/native-metal/src/device/cache.c
+index 1c5e19db..1fe60872 100644
+--- a/native-metal/src/device/cache.c
++++ b/native-metal/src/device/cache.c
+@@ -29,7 +29,7 @@ mo_bo_take(NmbDevice *d, uint64_t min_bytes, bool need_zero, const char *name, s
+    if (enabled) {
+       for (unsigned i = c->count; i > 0; i--) {
+          const struct mm_bo *b = &c->bos[i - 1];
+-         if (b->size >= aligned && b->size <= cls && (best < 0 || b->size < c->bos[best].size)) {
++         if (b->size >= aligned && b->size <= cls + cls / 4 && (best < 0 || b->size < c->bos[best].size)) {
+             best = (int)(i - 1);
+             if (b->size == cls)
+                break;
+diff --git a/native-metal/src/encode/compute.c b/native-metal/src/encode/compute.c
+index 5bfa80be..899f76dc 100644
+--- a/native-metal/src/encode/compute.c
++++ b/native-metal/src/encode/compute.c
+@@ -109,7 +109,8 @@ mmd_compute_dispatch(NmbEncoder *e, const uint64_t size[3], const uint64_t per_g
+       return false;
+    }
+    memcpy(d.buffers, e->bind[0], sizeof(d.buffers));
+-   d.texture_count = d.sampler_count = MM_MAX_TEXTURES;
++   d.texture_count = MM_MAX_TEXTURES;
++   d.sampler_count = MM_MAX_SAMPLERS;
+    struct mm_image *null_image = mo_null_image(e->cb->queue->device, MO_NULL_2D);
+    struct mm_image *null_3d = e->kernel->textures_3d ? mo_null_image(e->cb->queue->device, MO_NULL_3D) : null_image;
+    struct mm_image *null_cube =
+diff --git a/native-metal/src/encode/draw.c b/native-metal/src/encode/draw.c
+index d063728a..af0dc8d1 100644
+--- a/native-metal/src/encode/draw.c
++++ b/native-metal/src/encode/draw.c
+@@ -37,8 +37,8 @@ mo_null_image(NmbDevice *d, enum mo_null_kind kind)
+ 
+ static bool
+ mo_bind_stage_textures(NmbDevice *dev, const struct mo_stage_textures *st, struct mm_image *const bound_t[MM_MAX_TEXTURES],
+-                       struct mm_sampler *const bound_s[MM_MAX_TEXTURES], struct mm_image *out_t[MM_MAX_TEXTURES],
+-                       struct mm_sampler *out_s[MM_MAX_TEXTURES], uint32_t *out_ntex, uint32_t *out_nsamp)
++                       struct mm_sampler *const bound_s[MM_MAX_SAMPLERS], struct mm_image *out_t[MM_MAX_TEXTURES],
++                       struct mm_sampler *out_s[MM_MAX_SAMPLERS], uint32_t *out_ntex, uint32_t *out_nsamp)
+ {
+    *out_ntex = st->tex_count;
+    *out_nsamp = st->samp_count;
+diff --git a/native-metal/src/encode/encode.h b/native-metal/src/encode/encode.h
+index 51826e5a..61ba5d42 100644
+--- a/native-metal/src/encode/encode.h
++++ b/native-metal/src/encode/encode.h
+@@ -51,7 +51,7 @@ struct NmbEncoder {
+    void *bytes[2][MM_MAX_BUFFERS];
+    size_t bytes_cap[2][MM_MAX_BUFFERS];
+    struct mm_image *textures[2][MM_MAX_TEXTURES];
+-   struct mm_sampler *samplers[2][MM_MAX_TEXTURES];
++   struct mm_sampler *samplers[2][MM_MAX_SAMPLERS];
+ };
+ 
+ struct NmbDepthStencil {
+diff --git a/native-metal/src/mesa/air_function.c b/native-metal/src/mesa/air_function.c
+index b9468df9..7cb8ffea 100644
+--- a/native-metal/src/mesa/air_function.c
++++ b/native-metal/src/mesa/air_function.c
+@@ -45,7 +45,7 @@ mm_air_function_bindings(const struct mm_air_function *fn, struct mm_air_binding
+  * sampler_state_from_air: the word's compare_func is NOT MTLCompareFunction's order (its default, 8, is never). */
+ bool
+ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32_t *own,
+-                         struct mm_own_sampler states[MM_MAX_TEXTURES])
++                         struct mm_own_sampler states[MM_MAX_SAMPLERS])
+ {
+    static const uint32_t address[] = {
+       [AIR_SAMPLER_CLAMP_TO_ZERO] = 4,   /* MTLSamplerAddressModeClampToZero */
+@@ -60,8 +60,8 @@ mm_air_function_samplers(const struct mm_air_function *fn, uint32_t *api, uint32
+       const struct air_resource *r = &fn->info.resources[i];
+       if (r->kind != AIR_RESOURCE_SAMPLER)
+          continue;
+-      if (r->index >= MM_MAX_TEXTURES) {
+-         mm_set_error(MM_DRIVER ": not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_TEXTURES - 1);
++      if (r->index >= (r->inline_sampler ? MM_MAX_SAMPLERS : MM_MAX_TEXTURES)) {
++         mm_set_error(MM_DRIVER ": not supported: sampler %u of %s (0..%u)", r->index, fn->entry, MM_MAX_SAMPLERS - 1);
+          return false;
+       }
+       if (!r->inline_sampler) {
+diff --git a/native-metal/src/pipeline/pipeline.h b/native-metal/src/pipeline/pipeline.h
+index d925d3f5..612bfea3 100644
+--- a/native-metal/src/pipeline/pipeline.h
++++ b/native-metal/src/pipeline/pipeline.h
+@@ -23,7 +23,7 @@ struct NmbFunction {
+  * sampler_count = texture_count), and Metal binds only those the function names. */
+ struct mo_samplers {
+    uint32_t api;                                /* the [[sampler(n)]] the function declares: the encoder's */
+-   struct mm_sampler *own[MM_MAX_TEXTURES];     /* its own, by the translator's index */
++   struct mm_sampler *own[MM_MAX_SAMPLERS];     /* its own, by the translator's index */
+    struct mm_sampler *filler;                   /* for the indices it declares not at all */
+ };
+ 
+@@ -64,8 +64,8 @@ uint32_t mo_textures_3d(const struct mm_air_function *fn);
+ uint32_t mo_textures_cube(const struct mm_air_function *fn);
+ bool mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *fn, struct mo_samplers *out);
+ void mo_samplers_free(struct mo_samplers *s);
+-void mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
+-                      struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t n);
++void mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_SAMPLERS],
++                      struct mm_sampler *out[MM_MAX_SAMPLERS], uint32_t n);
+ 
+ /* -- render_pipeline.c -- */
+ 
+diff --git a/native-metal/src/pipeline/stage.c b/native-metal/src/pipeline/stage.c
+index 44fee7a3..d09857df 100644
+--- a/native-metal/src/pipeline/stage.c
++++ b/native-metal/src/pipeline/stage.c
+@@ -40,13 +40,13 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
+    memset(out, 0, sizeof(*out));
+    if (!fn)
+       return true; /* a built-in function: what it samples, the encoder binds */
+-   struct mm_own_sampler st[MM_MAX_TEXTURES];
++   struct mm_own_sampler st[MM_MAX_SAMPLERS];
+    uint32_t own = 0;
+    if (!mm_air_function_samplers(fn, &out->api, &own, st)) {
+       mm_set_call(call);
+       return false;
+    }
+-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++) {
++   for (unsigned i = 0; i < MM_MAX_SAMPLERS; i++) {
+       if (!(own & (1u << i)))
+          continue;
+       uint32_t words[8];
+@@ -65,7 +65,7 @@ mo_samplers_make(NmbDevice *d, const char *call, const struct mm_air_function *f
+ void
+ mo_samplers_free(struct mo_samplers *s)
+ {
+-   for (unsigned i = 0; i < MM_MAX_TEXTURES; i++)
++   for (unsigned i = 0; i < MM_MAX_SAMPLERS; i++)
+       mm_sampler_destroy(s->own[i]);
+    mm_sampler_destroy(s->filler);
+    memset(s, 0, sizeof(*s));
+@@ -76,8 +76,8 @@ mo_samplers_free(struct mo_samplers *s)
+  * that the application left unbound (Metal does not ask for a sampler the function does not use; one it does use
+  * reads with the filler's nearest-filtered clamp, as a texture slot left empty reads mo_null_image). */
+ void
+-mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_TEXTURES],
+-                 struct mm_sampler *out[MM_MAX_TEXTURES], uint32_t n)
++mo_samplers_bind(const struct mo_samplers *s, struct mm_sampler *const bound[MM_MAX_SAMPLERS],
++                 struct mm_sampler *out[MM_MAX_SAMPLERS], uint32_t n)
+ {
+    for (uint32_t i = 0; i < n; i++)
+       out[i] = s->own[i] ? s->own[i] : bound[i] ? bound[i] : s->filler;
+diff --git a/tools/ios27/metal/native-dispatch-boot.h b/tools/ios27/metal/native-dispatch-boot.h
+index cffe1468..a20ac339 100644
+--- a/tools/ios27/metal/native-dispatch-boot.h
++++ b/tools/ios27/metal/native-dispatch-boot.h
+@@ -85,7 +85,10 @@ static int
+ nmd_strikes_max(void)
+ {
+    const char *env = getenv("MTL2_NATIVE_STRIKES");
+-   int n = env && *env ? atoi(env) : NMD_STRIKES;
++   /* S8+: launchd restarts the phone at backboardd's third crash, so these two go to the bridge after their first */
++   const char *who = nmd_process();
++   int def = !strcmp(who, "backboardd") || !strcmp(who, "SpringBoard") ? 1 : NMD_STRIKES;
++   int n = env && *env ? atoi(env) : def;
+    return n >= 1 ? n : 1;
+ }
+ 
+diff --git a/tools/ios27/metal2/HotMetal2.mm b/tools/ios27/metal2/HotMetal2.mm
+index 94404049..f54e07b4 100644
+--- a/tools/ios27/metal2/HotMetal2.mm
++++ b/tools/ios27/metal2/HotMetal2.mm
+@@ -40,7 +40,8 @@ extern "C" void sm2_logs(const char *s)
+ 		const char *want_console = getenv("HOT_MTL2_CONSOLE");
+ 		if (!want_console)
+ 			want_console = getenv("SWEET_MTL2_CONSOLE");
+-		console = (want_console && !strcmp(want_console, "1")) ? open("/dev/console", O_WRONLY | O_NOCTTY) : -1;
++		/* S8+: said unless 0 (the first line comes before mtl2-env is read, and decided it for good) */
++		console = (!want_console || !strcmp(want_console, "1")) ? open("/dev/console", O_WRONLY | O_NOCTTY) : -1;
+ 	}
+ 	if (file == -2)
+ 		file = open("/var/local/mtl2.log", O_WRONLY | O_APPEND);
+@@ -252,7 +253,6 @@ static bool listed(void)
+ 				if (line[0] != '#' && eq) {
+ 					*eq = 0;
+ 					setenv(line, eq + 1, 1);
+-					sm2_log("env %s=%s", line, eq + 1);
+ 				}
+ 			}
+ 			fclose(ef);

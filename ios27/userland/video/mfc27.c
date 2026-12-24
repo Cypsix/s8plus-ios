@@ -1,0 +1,926 @@
+/*
+ * SPDX-License-Identifier: MIT-0
+ *
+ * tools/ios27/video/mfc27.c: the Galaxy S9's hardware H.264 and HEVC decoders for iOS 27's VideoToolbox: a library inserted into
+ * videocodecd (the kernel's boot-arg sweetinject=...;/usr/lib/mfc27.dylib,videocodecd, from the root build's record:
+ * tools/ios27/fullroot/steps.d/95-video.sh). It is iOS 16.5's userland/src/mfc_decoder.c brought to iOS 27, for the
+ * frames-in-the-client's-surfaces path only (iOS 16.5 decoded in mediaserverd; iOS 27 has no mediaserverd and decodes
+ * in videocodecd). The kernel's side is the fork's bsd/dev/starlte_mfc_dec.c, /dev/hakios-mfc
+ * (drivers/media/mfc/hakios.mfc_dev.h), which is there when the kernel's one switch is on (docs/ios27/VIDEO.md).
+ *
+ * What it is to VideoToolbox: one more video decoder for 'avc1' and one for 'hvc1', registered in the process with the
+ * call the camera's library uses for its encoder's twin (VTRegisterVideoDecoderWithInfo), under their own names
+ * ("org.scion.videodecoder.avc.exynos-mfc", "H.264 (Exynos MFC)", and ".hevc."/"HEVC": not stand-ins for Apple's
+ * hardware decoder, whose name they do not take) and marked hardware accelerated, which is what puts them before the
+ * software decoders in VideoToolbox's order. The software decoders stay registered behind them, untouched. HEVC is
+ * 8 bits, 4:2:0 only (Main): Main 10, the alpha layer and Dolby Vision get the reader's verdict and stay in software.
+ * An HEVC stream joined at a CRA or BLA picture (a session's start, a seek) has its RASL pictures dropped here, as the
+ * standard has a decoder do (drivers/media/mfc/hakios.mfc_nal.h).
+ *
+ * Take it or leave it to software, decided before the first frame. Every reason the hardware cannot do a stream is
+ * found when the session starts, and answered with "could not find a decoder", on which VideoToolbox goes on to the
+ * next decoder in its order, the software one:
+ *   - the device is not there (the switch is off), the block could not be started or failed its self-test, it has its
+ *     one client already, or it has stopped answering;
+ *   - the kernel's reader of the parameter sets leaves the stream (more than 8 bits, not 4:2:0, fields, a crop at the
+ *     top or left, too large for the block's memory or for the frames' allowance): its verdict is said;
+ *   - the firmware and the reader disagree about the picture, or the picture is not the size the format says;
+ *   - the pixel-buffer pool's surfaces are not frames the block can write to (the kernel looks at one: memory in one
+ *     piece below 4 GB, rows of the firmware's length, planes large enough).
+ * After the first frame there is no going back within a session, so nothing that can be known before is left for later.
+ * What can only happen later (the firmware refuses an access unit, flags a picture, stops answering) never shows a
+ * broken picture: the kernel marks every frame that is or leans on a damaged one, and such a frame is given to
+ * VideoToolbox as dropped, with no picture, until the next IDR picture; a block that stops answering fails the session
+ * (VideoToolbox's client makes another, which the dead device then leaves to software).
+ *
+ * The private interface is the one mfc_decoder.c documents (read from the decoders of iOS 16.5); iOS 27.0.1's
+ * VideoToolbox has the same class layout and the same functions (read 12 December 2026, by disassembly: names and
+ * behaviour only). Every function is looked up by name; when one is missing nothing is registered.
+ *
+ * The Galaxy S8+'s copy of this library (gl27/video): THE BLOCK'S FRAMES NEVER LEAVE THIS PROCESS. Each session makes a
+ * fixed few frames for the block (made with the property) and keeps them; a finished picture is copied into an ordinary
+ * frame of VideoToolbox's pool, and that one goes to the client. Two things of the original's record (docs/ios27/VIDEO.md)
+ * stood in the way of a film in Safari: WebKit's pool drops the property, so the block was never used there; and frames an
+ * app has put on the screen are not given back for a long time, so the 16 pieces ran out within a minute. A copy of a
+ * 1080p picture is 3 MB, about a millisecond; decoding it in software was 15 to 25.
+ *
+ * H.264: run on phone 2 on 13 Dec 2026. HEVC: NOT run on a phone on this line. docs/ios27/VIDEO.md has the tests.
+ */
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreMedia/CoreMedia.h>
+#include <CoreVideo/CoreVideo.h>
+#include <IOSurface/IOSurfaceRef.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <mach/mach.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/sysctl.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "hakios.mfc_dev.h"
+#include "hakios.mfc_nal.h"
+
+#define PROGRAM                 "videocodecd"
+#define ERR_COULD_NOT_FIND      (-12906)        /* kVTCouldNotFindVideoDecoderErr */
+#define ERR_BAD_DATA            (-12909)        /* kVTVideoDecoderBadDataErr */
+#define ERR_MALFUNCTION         (-12911)        /* kVTVideoDecoderMalfunctionErr */
+#define INFO_ASYNCHRONOUS       1u              /* kVTDecodeInfo_Asynchronous */
+#define INFO_DROPPED            2u              /* kVTDecodeInfo_FrameDropped */
+#define PENDING_MAX             64
+#define RECENT_FRAMES           6
+#define THEIRS_MAX              48
+#define SLOTS                   32
+
+/* VideoToolbox's and CoreMedia's private functions: looked up, none of them is in the SDK's stubs (mfc27_register) */
+static CFTypeID (*VTVideoDecoderGetClassID_)(void);
+static void *(*VTVideoDecoderGetCMBaseObject_)(void *decoder);
+static OSStatus (*VTDecoderSessionSetPixelBufferAttributes_)(void *session, CFDictionaryRef attributes);
+static CVPixelBufferPoolRef (*VTDecoderSessionGetPixelBufferPool_)(void *session);
+static OSStatus (*VTDecoderSessionEmitDecodedFrame_)(void *session, void *frame, OSStatus status, uint32_t infoFlags, CVImageBufferRef image);
+static OSStatus (*VTRegisterVideoDecoderWithInfo_)(uint32_t codec, CFDictionaryRef info, OSStatus (*create)(uint32_t, CFAllocatorRef, void **));
+static OSStatus (*CMDerivedObjectCreate_)(CFAllocatorRef allocator, const void *vtable, CFTypeID classID, void **out);
+static void *(*CMBaseObjectGetDerivedStorage_)(void *object);
+
+struct mfc_decoder {
+	int fd;                         /* -1 until the session starts */
+	uint32_t codec;                 /* HAKIOS_MFC_CODEC_H264 or _HEVC, from the decoder VideoToolbox made */
+	struct mfc_au_gate gate;        /* which HEVC RASL pictures are withheld from the block (hakios.mfc_nal.h) */
+	void *session;
+	int length_size;
+	uint8_t *header;                /* the parameter sets, Annex B */
+	size_t header_bytes;
+	bool opened;                    /* the kernel has a session */
+	bool drained;                   /* the block has finished it: the next IDR picture opens another */
+	bool failed;                    /* the session cannot go on: every frame from here is an error */
+	int32_t width, height;
+	uint32_t stream_room;
+	CVPixelBufferRef own[SLOTS];    /* the block's frames, made at the start, ours until the end */
+	unsigned owned;
+	CVPixelBufferRef slot[SLOTS];   /* those of them the block holds, by the kernel's slot */
+	uint64_t copy_ns;
+	CFTypeRef matrix, primaries, transfer;
+	CVPixelBufferRef recent[RECENT_FRAMES]; /* the last frames emitted, kept a little (see emit) */
+	unsigned recent_at;
+	uint32_t next_tag;
+	void *pending[PENDING_MAX];     /* frameRefCons not yet shown, by tag % PENDING_MAX */
+	int64_t pts_us[PENDING_MAX];    /* when each is to be shown */
+	uint32_t theirs[THEIRS_MAX];    /* the client's frames seen so far, by their surfaces' numbers (note_use) */
+	unsigned n_theirs;
+	bool pending_set[PENDING_MAX];
+	uint8_t *stream;
+	size_t stream_bytes;
+	uint32_t n_in, n_out, n_dropped;
+};
+
+static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
+static void
+say(const char *format, ...)
+{
+	static int console = -1;
+	char line[300];
+	va_list ap;
+	int n = snprintf(line, sizeof(line), "SCIONMFC[%d]: ", getpid());
+
+	va_start(ap, format);
+	n += vsnprintf(line + n, sizeof(line) - (size_t)n, format, ap);
+	va_end(ap);
+	if (n > (int)sizeof(line) - 2) {
+		n = sizeof(line) - 2;
+	}
+	line[n++] = '\n';
+	if (console < 0) {
+		console = open("/dev/console", O_WRONLY | O_NOCTTY | O_NONBLOCK);
+	}
+	(void)write(console >= 0 ? console : 2, line, (size_t)n);
+}
+
+static struct mfc_decoder *
+storage(void *decoder)
+{
+	return CMBaseObjectGetDerivedStorage_(VTVideoDecoderGetCMBaseObject_(decoder));
+}
+
+/* one NAL unit after an Annex B start code; false when there is no memory for it (the buffer is then gone) */
+static bool
+append(uint8_t **to, size_t *at, size_t *room, const uint8_t *from, size_t bytes)
+{
+	static const uint8_t start[4] = { 0, 0, 0, 1 };
+
+	if (*at + bytes + 4 > *room) {
+		*room = (*at + bytes + 4) * 2;
+		*to = reallocf(*to, *room);
+		if (*to == NULL) {
+			*room = 0;
+			return false;
+		}
+	}
+	memcpy(*to + *at, start, 4);
+	memcpy(*to + *at + 4, from, bytes);
+	*at += bytes + 4;
+	return true;
+}
+
+static void
+slots_free(struct mfc_decoder *d, uint32_t keep)
+{
+	for (unsigned i = 0; i < SLOTS; i++) {
+		if (d->slot[i] != NULL && !(keep & (1u << i))) {
+			CVPixelBufferRelease(d->slot[i]);
+			d->slot[i] = NULL;
+		}
+	}
+}
+
+static const char *
+verdict_text(uint32_t verdict)
+{
+	/* enum mfc_verdict of drivers/media/mfc/hakios.mfc_stream.h, in its order */
+	static const char *const text[] = { "taken", "more than 8 bits a sample", "not 4:2:0", "too large a picture",
+		"a session does not fit the block's memory", "a crop at the top or left", "fields may follow",
+		"its frames would take too much memory" };
+
+	return verdict < sizeof(text) / sizeof(text[0]) ? text[verdict] : "a verdict this library does not know";
+}
+
+/* a session in the kernel for the header: true with *o filled; false with the reason said (the stream is software's) */
+static bool
+open_block(struct mfc_decoder *d, struct hakios_mfc27_open *o)
+{
+	slots_free(d, 0);
+	if (d->opened) {
+		(void)ioctl(d->fd, HAKIOS_MFC27_CLOSE);
+		d->opened = false;
+	}
+	memset(o, 0, sizeof(*o));
+	o->abi = HAKIOS_MFC_ABI;
+	o->codec = d->codec;
+	o->header = (uint64_t)(uintptr_t)d->header;
+	o->header_bytes = (uint32_t)d->header_bytes;
+	if (ioctl(d->fd, HAKIOS_MFC27_OPEN, o) != 0) {
+		say("the block does not take the stream (errno %d): software", errno);
+		return false;
+	}
+	if (o->verdict != 0) {
+		say("the stream is left to software: %s", verdict_text(o->verdict));
+		return false;
+	}
+	d->opened = true;
+	d->drained = false;
+	d->stream_room = o->stream_room;
+	mfc_au_gate_start(&d->gate);
+	return true;
+}
+
+static void
+close_block(struct mfc_decoder *d)
+{
+	slots_free(d, 0);
+	if (d->fd >= 0) {
+		close(d->fd);           /* the kernel ends the session and lets go of every frame */
+		d->fd = -1;
+	}
+	d->opened = false;
+	/* (only now: the kernel held each while the block might write to it) */
+	for (unsigned i = 0; i < d->owned; i++) {
+		CVPixelBufferRelease(d->own[i]);
+		d->own[i] = NULL;
+	}
+	d->owned = 0;
+}
+
+/* one of the block's frames that it does not hold (each is in at most one slot); retained for the caller, NULL when it holds them all */
+static CVPixelBufferRef
+frame_for_block(struct mfc_decoder *d)
+{
+	for (unsigned i = 0; i < d->owned; i++) {
+		bool held = false;
+
+		for (unsigned k = 0; k < SLOTS && !held; k++) {
+			held = d->slot[k] == d->own[i];
+		}
+		if (!held) {
+			return CVPixelBufferRetain(d->own[i]);
+		}
+	}
+	return NULL;
+}
+
+/* an ordinary frame of VideoToolbox's pool, for the client; NULL when there is none to be had */
+static CVPixelBufferRef
+frame_for_client(struct mfc_decoder *d)
+{
+	CVPixelBufferPoolRef pool = VTDecoderSessionGetPixelBufferPool_(d->session);
+	CVPixelBufferRef image = NULL;
+
+	if (pool == NULL || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &image) != kCVReturnSuccess) {
+		return NULL;
+	}
+	return image;
+}
+
+/*
+ * Behind the client's picture, in what is left of its last page: which picture it is and when it is to be shown, so that the
+ * window server's graphics driver can say how evenly pictures reach the screen (VideoNote.h there; the same layout). Nothing is
+ * written where less than 64 bytes are left.
+ */
+struct video_note { uint32_t magic, session; uint64_t n; int64_t pts_us; };
+#define VIDEO_NOTE_MAGIC 0x31564b48u    /* "HKV1" */
+static void
+note_picture(struct mfc_decoder *d, CVPixelBufferRef to, uint32_t tag)
+{
+	IOSurfaceRef surface = CVPixelBufferGetIOSurface(to);
+	uint8_t *base = surface != NULL ? IOSurfaceGetBaseAddress(surface) : NULL;
+	const uint8_t *last = surface != NULL && IOSurfaceGetPlaneCount(surface) == 2 ? IOSurfaceGetBaseAddressOfPlane(surface, 1) : NULL;
+
+	if (base == NULL || last == NULL || last < base || ((uintptr_t)base & 0x3fff) != 0) {
+		return;
+	}
+	const size_t used = (size_t)(last - base) + IOSurfaceGetBytesPerRowOfPlane(surface, 1) * IOSurfaceGetHeightOfPlane(surface, 1);
+	const size_t end = (used + 0x3fff) & ~(size_t)0x3fff;
+	if (end - used < 64 || end > ((IOSurfaceGetAllocSize(surface) + vm_page_size - 1) & ~(size_t)(vm_page_size - 1))) {
+		return;
+	}
+	const struct video_note note = { VIDEO_NOTE_MAGIC, (uint32_t)(uintptr_t)d >> 4, d->n_out, d->pts_us[tag % PENDING_MAX] };
+	memcpy(base + end - 64, &note, sizeof(note));
+}
+
+/* how many different frames the client's pool has given: as many as wait there to be shown, and the few of `recent` */
+static void
+note_use(struct mfc_decoder *d, CVPixelBufferRef image)
+{
+	const uint32_t id = IOSurfaceGetID(CVPixelBufferGetIOSurface(image));
+	unsigned i;
+
+	for (i = 0; i < d->n_theirs && d->theirs[i] != id; i++) {
+	}
+	if (i == d->n_theirs && i < THEIRS_MAX) {
+		d->theirs[d->n_theirs++] = id;
+	}
+}
+
+/* the picture from the block's frame into the client's: both two planes of 8-bit 4:2:0 of the session's size */
+static bool
+copy_picture(struct mfc_decoder *d, CVPixelBufferRef from, CVPixelBufferRef to)
+{
+	bool ok = false;
+	uint64_t begun = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+	if (CVPixelBufferLockBaseAddress(from, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+		return false;
+	}
+	if (CVPixelBufferLockBaseAddress(to, 0) == kCVReturnSuccess) {
+		ok = true;
+		for (size_t p = 0; p < 2; p++) {
+			const uint8_t *in = CVPixelBufferGetBaseAddressOfPlane(from, p);
+			uint8_t *out = CVPixelBufferGetBaseAddressOfPlane(to, p);
+			const size_t in_row = CVPixelBufferGetBytesPerRowOfPlane(from, p), out_row = CVPixelBufferGetBytesPerRowOfPlane(to, p);
+			const size_t rows = p == 0 ? (size_t)d->height : ((size_t)d->height + 1) / 2, bytes = ((size_t)d->width + 1) & ~(size_t)1;
+
+			if (in == NULL || out == NULL || in_row < (p == 0 ? (size_t)d->width : bytes) || out_row < (p == 0 ? (size_t)d->width : bytes)) {
+				ok = false;
+				break;
+			}
+			if (in_row == out_row) {
+				memcpy(out, in, in_row * (rows - 1) + (p == 0 ? (size_t)d->width : bytes));
+			} else {
+				for (size_t y = 0; y < rows; y++) {
+					memcpy(out + y * out_row, in + y * in_row, p == 0 ? (size_t)d->width : bytes);
+				}
+			}
+		}
+		CVPixelBufferUnlockBaseAddress(to, 0);
+	}
+	CVPixelBufferUnlockBaseAddress(from, kCVPixelBufferLock_ReadOnly);
+	d->copy_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - begun;
+	return ok;
+}
+
+/* would the kernel take this frame's surface? said when not */
+static bool
+frame_will_do(struct mfc_decoder *d, CVPixelBufferRef image)
+{
+	static const char *const why[] = { "", "the kernel finds no such surface",
+		"it is not a frame made for the block (the pool did not pass the property on, or the kernel's switch is off)",
+		"its memory is not one piece below 4 GB (none was to be had)", "its rows or planes are not the firmware's shape" };
+	IOSurfaceRef surface = CVPixelBufferGetIOSurface(image);
+	struct hakios_mfc27_check check = { .surface = surface != NULL ? IOSurfaceGetID(surface) : 0, .why = 0 };
+
+	if (surface == NULL) {
+		say("the block's frames have no surface: software");
+		return false;
+	}
+	if (ioctl(d->fd, HAKIOS_MFC27_CHECK, &check) != 0) {
+		say("the kernel would not look at a frame (errno %d): software", errno);
+		return false;
+	}
+	if (check.why != HAKIOS_MFC_WHY_OK) {
+		say("a frame made for the block will not do: %s (%zu bytes a row): software", check.why < sizeof(why) / sizeof(why[0]) ? why[check.why] :
+		    "for a reason this library does not know", CVPixelBufferGetBytesPerRowOfPlane(image, 0));
+		return false;
+	}
+	return true;
+}
+
+static CFNumberRef
+number(int32_t value)
+{
+	return CFNumberCreate(NULL, kCFNumberSInt32Type, &value);
+}
+
+static OSStatus
+start_session(void *decoder, void *session, CMVideoFormatDescriptionRef format)
+{
+	struct mfc_decoder *d = storage(decoder);
+	CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format);
+	struct hakios_mfc27_open o;
+	size_t count = 0, room = 0;
+	const uint8_t *set;
+	size_t bytes;
+	/* the two calls have one shape; HEVC's gives the VPS, the SPS and the PPS (and any SEI the description carries) */
+	OSStatus (*const sets)(CMFormatDescriptionRef, size_t, const uint8_t **, size_t *, size_t *, int *) =
+	    d->codec == HAKIOS_MFC_CODEC_HEVC ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex;
+
+	d->session = session;
+	if (sets(format, 0, NULL, NULL, &count, &d->length_size) != noErr || count == 0 || d->length_size < 1 || d->length_size > 4) {
+		say("no parameter sets in the format: software");
+		return ERR_COULD_NOT_FIND;
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (sets(format, i, &set, &bytes, NULL, NULL) != noErr || !append(&d->header, &d->header_bytes, &room, set, bytes)) {
+			return ERR_COULD_NOT_FIND;
+		}
+	}
+	d->fd = open(HAKIOS_MFC_DEV, O_RDWR);
+	if (d->fd < 0) {
+		say("%s: %s: software", HAKIOS_MFC_DEV, errno == EBUSY ? "another session has the block" : errno == ENOENT ?
+		    "not there (the kernel's switch is off)" : errno == ENXIO ? "the block could not be started, or failed its self-test" : strerror(errno));
+		return ERR_COULD_NOT_FIND;
+	}
+	if (!open_block(d, &o)) {
+		close_block(d);
+		return ERR_COULD_NOT_FIND;
+	}
+	if ((int32_t)o.width != size.width || (int32_t)o.height != size.height || o.rows < o.height || o.rows - o.height > 4096) {
+		say("the stream's picture is %ux%u (%u rows a frame), its format says %dx%d: software", o.width, o.height, o.rows, size.width,
+		    size.height);
+		close_block(d);
+		return ERR_COULD_NOT_FIND;
+	}
+	d->width = size.width;
+	d->height = size.height;
+
+	CFBooleanRef full = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_FullRangeVideo);
+	int32_t pixel = (full != NULL && CFGetTypeID(full) == CFBooleanGetTypeID() && CFBooleanGetValue(full)) ?
+	    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+
+#define KEEP(to, key) do { CFTypeRef v = CMFormatDescriptionGetExtension(format, key); d->to = v != NULL ? CFRetain(v) : NULL; } while (0)
+	KEEP(matrix, kCMFormatDescriptionExtension_YCbCrMatrix);
+	KEEP(primaries, kCMFormatDescriptionExtension_ColorPrimaries);
+	KEEP(transfer, kCMFormatDescriptionExtension_TransferFunction);
+#undef KEEP
+	/*
+	 * The block's frames: surfaces with the property the kernel's IOSurface service gives memory the block can address for,
+	 * rows of the firmware's length (the width up to 16), planes on 256 bytes, and below the picture the rows the firmware
+	 * may write past it. The client's: ordinary ones.
+	 */
+	CFNumberRef pixel_n = number(pixel), width_n = number(size.width), height_n = number(size.height), one_n = number(1),
+	    align_row_n = number(16), align_plane_n = number(256), extra_n = number((int32_t)(o.rows - o.height));
+	const void *surface_keys[] = { CFSTR(HAKIOS_MFC_FRAME_KEY) };
+	const void *surface_values[] = { one_n };
+	CFDictionaryRef surface = CFDictionaryCreate(NULL, surface_keys, surface_values, 1, &kCFTypeDictionaryKeyCallBacks,
+	    &kCFTypeDictionaryValueCallBacks);
+	CFDictionaryRef plain = CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	const void *own_keys[] = { kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferBytesPerRowAlignmentKey, kCVPixelBufferPlaneAlignmentKey,
+		kCVPixelBufferExtendedPixelsBottomKey };
+	const void *own_values[] = { surface, align_row_n, align_plane_n, extra_n };
+	CFDictionaryRef own = CFDictionaryCreate(NULL, own_keys, own_values, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	const void *keys[] = { kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVPixelBufferIOSurfacePropertiesKey };
+	const void *values[] = { pixel_n, width_n, height_n, plain };
+	CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 4, &kCFTypeDictionaryKeyCallBacks,
+	    &kCFTypeDictionaryValueCallBacks);
+	OSStatus status = noErr;
+	bool will_do = true;
+
+	/* what the stream holds, the one being decoded and one more (o.slots is three over what the stream holds) */
+	const unsigned least = o.slots > 2 ? o.slots - 1 : 2, most = o.slots < SLOTS ? o.slots : SLOTS;
+
+	while (d->owned < most && will_do) {
+		CVPixelBufferRef image = NULL;
+
+		if (CVPixelBufferCreate(NULL, (size_t)size.width, (size_t)size.height, (OSType)pixel, own, &image) != kCVReturnSuccess || image == NULL) {
+			break;
+		}
+		will_do = frame_will_do(d, image);
+		if (will_do) {
+			d->own[d->owned++] = image;
+		} else {
+			CVPixelBufferRelease(image);
+		}
+	}
+	if (d->owned < least) {
+		say("%u frames for the block, %u needed: software", d->owned, least);
+		status = ERR_COULD_NOT_FIND;
+	} else {
+		status = VTDecoderSessionSetPixelBufferAttributes_(session, attributes);
+		if (status != noErr) {
+			say("VideoToolbox does not take the frames' attributes (%d): software", (int)status);
+		}
+	}
+	CFRelease(attributes);
+	CFRelease(own);
+	CFRelease(plain);
+	CFRelease(surface);
+	CFRelease(pixel_n);
+	CFRelease(width_n);
+	CFRelease(height_n);
+	CFRelease(one_n);
+	CFRelease(align_row_n);
+	CFRelease(align_plane_n);
+	CFRelease(extra_n);
+	if (status != noErr) {
+		close_block(d);
+		return ERR_COULD_NOT_FIND;
+	}
+	/* one of the client's frames looked at now, while the stream can still go to software */
+	CVPixelBufferRef theirs = frame_for_client(d);
+	if (theirs != NULL) {
+		const bool fits = CVPixelBufferGetPixelFormatType(theirs) == (OSType)pixel && CVPixelBufferGetPlaneCount(theirs) == 2 &&
+		    CVPixelBufferGetWidth(theirs) >= (size_t)size.width && CVPixelBufferGetHeight(theirs) >= (size_t)size.height;
+
+		if (!fits) {
+			say("the client's frames are %zux%zu of format %#x: software", CVPixelBufferGetWidth(theirs), CVPixelBufferGetHeight(theirs),
+			    (unsigned)CVPixelBufferGetPixelFormatType(theirs));
+		}
+		CVPixelBufferRelease(theirs);
+		if (!fits) {
+			close_block(d);
+			return ERR_COULD_NOT_FIND;
+		}
+	}
+	say("an %s session of %dx%d on the block: %zu parameter sets, %u slots, %u frames of %u bytes a row and %u rows%s",
+	    d->codec == HAKIOS_MFC_CODEC_HEVC ? "HEVC" : "H.264", size.width, size.height, count, o.slots, d->owned, o.stride, o.rows,
+	    theirs != NULL ? "" : " (no pool of the client's yet)");
+	return noErr;
+}
+
+/* a frame, or a dropped one (no image), goes back to VideoToolbox: its frameRefCon by its tag */
+static void
+emit(struct mfc_decoder *d, uint32_t tag, CVPixelBufferRef image)
+{
+	uint32_t i = tag % PENDING_MAX;
+	CVPixelBufferRef from = image;
+
+	if (!d->pending_set[i]) {
+		return;
+	}
+	d->pending_set[i] = false;
+	image = from != NULL ? frame_for_client(d) : NULL;
+	if (image != NULL && (CVPixelBufferGetPlaneCount(image) != 2 || CVPixelBufferGetPixelFormatType(image) != CVPixelBufferGetPixelFormatType(from) ||
+	    CVPixelBufferGetHeight(image) < (size_t)d->height || !copy_picture(d, from, image))) {
+		CVPixelBufferRelease(image);
+		image = NULL;
+	}
+	if (from != NULL && image == NULL) {
+		static unsigned told;
+
+		if (told++ < 8) {
+			say("a picture is dropped: no frame for the client");
+		}
+	}
+	if (image == NULL) {
+		d->n_dropped++;
+		mfc_au_gate_fault(&d->gate);    /* what leans on this one is not sound until the next sync frame */
+		VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], noErr, INFO_DROPPED, NULL);
+		return;
+	}
+	note_picture(d, image, tag);
+	note_use(d, image);
+	if (d->matrix != NULL) {
+		CVBufferSetAttachment(image, kCVImageBufferYCbCrMatrixKey, d->matrix, kCVAttachmentMode_ShouldPropagate);
+	}
+	if (d->primaries != NULL) {
+		CVBufferSetAttachment(image, kCVImageBufferColorPrimariesKey, d->primaries, kCVAttachmentMode_ShouldPropagate);
+	}
+	if (d->transfer != NULL) {
+		CVBufferSetAttachment(image, kCVImageBufferTransferFunctionKey, d->transfer, kCVAttachmentMode_ShouldPropagate);
+	}
+	d->n_out++;
+	VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], noErr, 0, image);
+	/*
+	 * The frame crosses to the client's process after this returns, and until the client has it nothing says it is in
+	 * use: released now, the pool gives it out again and the next picture overwrites it (seen on the phone on iOS 16.5:
+	 * frame 0 with frame 1's picture). So the last few stay held.
+	 */
+	if (d->recent[d->recent_at] != NULL) {
+		CVPixelBufferRelease(d->recent[d->recent_at]);
+	}
+	d->recent[d->recent_at] = image;        /* (the reference frame_for_client() gave) */
+	d->recent_at = (d->recent_at + 1) % RECENT_FRAMES;
+}
+
+/*
+ * One access unit (or, with no stream, one step of a drain) to the block, with a frame of the pool to decode into.
+ * noErr; ERR_BAD_DATA (the firmware refuses this access unit: it is dropped, the session goes on); ERR_MALFUNCTION (the
+ * session cannot go on).
+ */
+static OSStatus
+decode_unit(struct mfc_decoder *d, const uint8_t *stream, size_t bytes, uint32_t tag, bool sync, bool *finished)
+{
+	struct hakios_mfc27_decode request;
+	CVPixelBufferRef image = frame_for_block(d);
+	IOSurfaceRef surface;
+
+	if (image == NULL) {
+		say("the block holds all of its %u frames: the session is over", d->owned);
+		return ERR_MALFUNCTION;
+	}
+	surface = CVPixelBufferGetIOSurface(image);
+	memset(&request, 0, sizeof(request));
+	request.stream = (uint64_t)(uintptr_t)stream;
+	request.bytes = (uint32_t)bytes;
+	request.tag = tag;
+	request.surface = surface != NULL ? IOSurfaceGetID(surface) : 0;
+	request.flags = (stream == NULL ? HAKIOS_MFC_DRAIN : 0) | (sync ? HAKIOS_MFC_SYNC : 0);
+	if (ioctl(d->fd, HAKIOS_MFC27_DECODE, &request) != 0) {
+		int why = errno;
+
+		CVPixelBufferRelease(image);    /* not taken: free for the next access unit */
+		if (why == EBADMSG || why == EFBIG) {
+			return ERR_BAD_DATA;    /* the kernel marks what leans on it damaged, until the next IDR picture */
+		}
+		say("a decode fails (errno %d): the session is over", why);
+		return ERR_MALFUNCTION;
+	}
+	if (finished != NULL) {
+		*finished = request.finished != 0;
+	}
+	if (request.slot >= 0 && request.slot < SLOTS) {
+		if (d->slot[request.slot] != NULL) {
+			CVPixelBufferRelease(d->slot[request.slot]);
+		}
+		d->slot[request.slot] = image;
+	} else {
+		CVPixelBufferRelease(image);
+	}
+	if (request.shown) {
+		bool sound = !request.shown_damaged && request.shown_slot >= 0 && request.shown_slot < SLOTS && d->slot[request.shown_slot] != NULL;
+
+		emit(d, request.shown_tag, sound ? d->slot[request.shown_slot] : NULL);
+	}
+	slots_free(d, request.held);
+	return noErr;
+}
+
+static OSStatus
+decode_frame(void *decoder, void *frame, CMSampleBufferRef sample, uint32_t flags, uint32_t *info)
+{
+	struct mfc_decoder *d = storage(decoder);
+	CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+	size_t total = block != NULL ? CMBlockBufferGetDataLength(block) : 0, at = 0, out = 0, room = d->stream_bytes;
+	uint8_t *source = malloc(total + 1);
+	bool idr = false, whole = true;
+	uint32_t au = 0;
+	struct hakios_mfc27_open o;
+	OSStatus status;
+
+	(void)flags;
+	if (info != NULL) {
+		*info = INFO_ASYNCHRONOUS;      /* a frame may come after this returns */
+	}
+	if (d->failed || source == NULL || block == NULL || CMBlockBufferCopyDataBytes(block, 0, total, source) != kCMBlockBufferNoErr) {
+		free(source);
+		VTDecoderSessionEmitDecodedFrame_(d->session, frame, d->failed ? ERR_MALFUNCTION : ERR_BAD_DATA, 0, NULL);
+		return noErr;
+	}
+	/* length-prefixed NAL units to Annex B; a sync frame's slice (H.264 IDR; HEVC IDR, BLA, CRA) makes the access unit one a session can start at */
+	while (at + (size_t)d->length_size <= total) {
+		size_t unit = 0;
+
+		for (int i = 0; i < d->length_size; i++) {
+			unit = (unit << 8) | source[at + (size_t)i];
+		}
+		at += (size_t)d->length_size;
+		if (unit > total - at) {
+			whole = false;
+			break;
+		}
+		if (unit > 0) {
+			au |= mfc_nal_flags(d->codec, source[at]);
+		}
+		if (!append(&d->stream, &out, &room, source + at, unit)) {
+			break;
+		}
+		at += unit;
+	}
+	d->stream_bytes = room;
+	free(source);
+	idr = (au & MFC_AU_SYNC) != 0;
+	if (d->stream == NULL || out == 0) {
+		/* nothing to decode in it (or no memory for it): this one is an error, the session goes on */
+		VTDecoderSessionEmitDecodedFrame_(d->session, frame, ERR_BAD_DATA, 0, NULL);
+		return noErr;
+	}
+	if (d->drained) {
+		/*
+		 * After FinishDelayedFrames (a seek, the end of a loop) the firmware's instance has finished: a new one starts at
+		 * a sync frame. What comes before that one has lost its references, and is dropped.
+		 */
+		if (!idr) {
+			d->n_dropped++;
+			VTDecoderSessionEmitDecodedFrame_(d->session, frame, noErr, INFO_DROPPED, NULL);
+			return noErr;
+		}
+		if (!open_block(d, &o)) {
+			d->failed = true;
+			VTDecoderSessionEmitDecodedFrame_(d->session, frame, ERR_MALFUNCTION, 0, NULL);
+			return noErr;
+		}
+	}
+	{
+		/* the picture's time, by which the gate tells a seek from a stream that goes on (hakios.mfc_nal.h) */
+		const CMTime when = CMSampleBufferGetPresentationTimeStamp(sample);
+		const bool known = (when.flags & kCMTimeFlags_Valid) != 0 && when.timescale > 0;
+
+		mfc_au_gate_stamp(&d->gate, au, known, known ? (int64_t)((double)when.value * 1000000.0 / when.timescale) : 0);
+	}
+	if (!mfc_au_gate_take(&d->gate, au)) {
+		/* HEVC: a RASL picture after the CRA or BLA picture this session began at or a seek landed on (or after an error): its references are gone */
+		d->n_dropped++;
+		VTDecoderSessionEmitDecodedFrame_(d->session, frame, noErr, INFO_DROPPED, NULL);
+		return noErr;
+	}
+	uint32_t tag = d->next_tag++ & 0x7FFFFFFF, slot = tag % PENDING_MAX;
+	const CMTime shown_at = CMSampleBufferGetPresentationTimeStamp(sample);
+
+	if (d->pending_set[slot]) {
+		/* the block shows every frame within its few buffers: this cannot be, but VideoToolbox must hear about each */
+		d->n_dropped++;
+		VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[slot], noErr, INFO_DROPPED, NULL);
+	}
+	d->pending[slot] = frame;
+	d->pts_us[slot] = (shown_at.flags & kCMTimeFlags_Valid) != 0 && shown_at.timescale > 0 ?
+	    (int64_t)((double)shown_at.value * 1000000.0 / shown_at.timescale) : -1;
+	d->pending_set[slot] = true;
+	d->n_in++;
+	/* an access unit that is not whole, or larger than a raw picture, goes to the kernel all the same: it answers EFBIG or the firmware refuses it, and marks what follows */
+	status = decode_unit(d, d->stream, whole ? out : (size_t)d->stream_room + 1, tag, idr, NULL);
+	if (status == ERR_MALFUNCTION) {
+		d->failed = true;
+		d->pending_set[slot] = false;
+		VTDecoderSessionEmitDecodedFrame_(d->session, frame, ERR_MALFUNCTION, 0, NULL);
+	} else if (status != noErr) {
+		emit(d, tag, NULL);     /* dropped: no picture */
+	}
+	return noErr;
+}
+
+static OSStatus
+finish_delayed(void *decoder)
+{
+	struct mfc_decoder *d = storage(decoder);
+	bool finished = false, waiting = false;
+
+	/*
+	 * The session shows each picture at the call that decoded it (decoding order: the kernel asks the firmware for it),
+	 * so as a rule nothing waits here, and nothing is done: AVPlayer asks for the delayed frames after the first picture
+	 * of a film, and a drain there would end the firmware's instance and cost every picture up to the next IDR one.
+	 * Only when the block did hold something back is it drained.
+	 */
+	for (int i = 0; i < PENDING_MAX; i++) {
+		waiting = waiting || d->pending_set[i];
+	}
+	if (!waiting) {
+		return noErr;
+	}
+	for (int i = 0; d->opened && !d->drained && !d->failed && !finished && i < PENDING_MAX; i++) {
+		if (decode_unit(d, NULL, 0, 0, false, &finished) != noErr) {
+			break;
+		}
+	}
+	d->drained = d->opened;
+	slots_free(d, 0);
+	/* what the block never showed comes back as dropped */
+	for (int i = 0; i < PENDING_MAX; i++) {
+		if (d->pending_set[i]) {
+			d->pending_set[i] = false;
+			d->n_dropped++;
+			VTDecoderSessionEmitDecodedFrame_(d->session, d->pending[i], noErr, INFO_DROPPED, NULL);
+		}
+	}
+	return noErr;
+}
+
+static Boolean
+can_accept(void *decoder, CMFormatDescriptionRef format)
+{
+	(void)decoder, (void)format;
+	return false;           /* a new format is a new session (the block's instance is sized for one stream) */
+}
+
+static OSStatus
+copy_supported(void *decoder, CFDictionaryRef *out)
+{
+	(void)decoder;
+	*out = CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	return noErr;
+}
+
+static void
+finalize(void *object)
+{
+	struct mfc_decoder *d = CMBaseObjectGetDerivedStorage_(object);
+
+	if (d->fd >= 0) {
+		say("the session ends: %u access units in, %u frames out, %u dropped, a copy %u us, %u different frames of the client's%s", d->n_in, d->n_out, d->n_dropped,
+		    d->n_out != 0 ? (unsigned)(d->copy_ns / d->n_out / 1000) : 0u, d->n_theirs,
+		    d->failed ? "; it had failed" : "");
+	}
+	for (unsigned i = 0; i < RECENT_FRAMES; i++) {
+		if (d->recent[i] != NULL) {
+			CVPixelBufferRelease(d->recent[i]);
+		}
+	}
+	close_block(d);
+	free(d->header);
+	free(d->stream);
+	if (d->matrix != NULL) {
+		CFRelease(d->matrix);
+	}
+	if (d->primaries != NULL) {
+		CFRelease(d->primaries);
+	}
+	if (d->transfer != NULL) {
+		CFRelease(d->transfer);
+	}
+}
+
+static const struct {
+	uint64_t version;
+	size_t storage;
+	void *equal, *invalidate;
+	void (*finalize)(void *);
+	void *copy_description, *copy_property, *set_property, *barrier, *protocol;
+} base_class = { 1, sizeof(struct mfc_decoder), NULL, NULL, finalize, NULL, NULL, NULL, NULL, NULL };
+
+static const struct {
+	uint64_t version;
+	OSStatus (*start)(void *, void *, CMVideoFormatDescriptionRef);
+	OSStatus (*decode)(void *, void *, CMSampleBufferRef, uint32_t, uint32_t *);
+	OSStatus (*copy_supported)(void *, CFDictionaryRef *);
+	void *set_properties, *copy_serializable;
+	Boolean (*can_accept)(void *, CMFormatDescriptionRef);
+	OSStatus (*finish)(void *);
+	void *later[4];
+} decoder_class = { 3, start_session, decode_frame, copy_supported, NULL, NULL, can_accept, finish_delayed, { NULL, NULL, NULL, NULL } };
+
+static const struct { void *zero; const void *base, *derived; } vtable = { NULL, &base_class, &decoder_class };
+
+/* a decoder object, which costs nothing: the device is opened when a session starts, so that a decoder made and never used holds nothing */
+static OSStatus
+create(uint32_t codec, CFAllocatorRef allocator, void **out)
+{
+	void *object = NULL;
+	OSStatus status;
+
+	if ((codec != 'avc1' && codec != 'hvc1')) {
+		return ERR_COULD_NOT_FIND;      /* VideoToolbox goes on to the software decoder */
+	}
+	status = CMDerivedObjectCreate_(allocator, &vtable, VTVideoDecoderGetClassID_(), &object);
+	if (status != noErr) {
+		return status;
+	}
+	struct mfc_decoder *d = CMBaseObjectGetDerivedStorage_(object);
+
+	memset(d, 0, sizeof(*d));
+	d->fd = -1;
+	d->codec = codec == 'hvc1' ? HAKIOS_MFC_CODEC_HEVC : HAKIOS_MFC_CODEC_H264;
+	*out = object;
+	return noErr;
+}
+
+/*
+ * Is the kernel's video codec block switched on? Then /dev/hakios-mfc is there from boot (the block itself is started
+ * when the device is first opened). A kernel from before 20 Dec 2026 made the device only a while after boot, under
+ * mfc=5: for it the command line is read as before.
+ */
+static bool
+kernel_has_mfc(void)
+{
+	char args[2048] = "";
+	size_t size = sizeof(args) - 1;
+	const char *at;
+
+	if (access(HAKIOS_MFC_DEV, F_OK) == 0) {
+		return true;
+	}
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+		return false;
+	}
+	for (at = args; (at = strstr(at, "mfc=")) != NULL; at += 4) {
+		if ((at == args || at[-1] == ' ') && atoi(at + 4) >= 5) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+mfc27_register(void)
+{
+	void *vt = dlopen("/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox", RTLD_NOW | RTLD_GLOBAL);
+	void *cm = dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_NOW | RTLD_GLOBAL);
+
+	if (vt == NULL || cm == NULL) {
+		say("no VideoToolbox or CoreMedia: nothing registered");
+		return;
+	}
+#define LOOK(from, name) (name##_ = dlsym(from, #name))
+	if (!LOOK(vt, VTVideoDecoderGetClassID) || !LOOK(vt, VTVideoDecoderGetCMBaseObject) || !LOOK(vt, VTDecoderSessionSetPixelBufferAttributes) ||
+	    !LOOK(vt, VTDecoderSessionGetPixelBufferPool) || !LOOK(vt, VTDecoderSessionEmitDecodedFrame) || !LOOK(vt, VTRegisterVideoDecoderWithInfo) ||
+	    !LOOK(cm, CMDerivedObjectCreate) || !LOOK(cm, CMBaseObjectGetDerivedStorage)) {
+		say("something of VideoToolbox's is not where it was: the hardware decoder is not registered, video stays in software");
+		return;
+	}
+#undef LOOK
+	/* the keys by their values, as VideoToolbox's own registrations of iOS 27.0.1 have them */
+	const void *keys[] = { CFSTR("DecoderID"), CFSTR("DecoderName"), CFSTR("VTIsHardwareAccelerated") };
+	static const struct { uint32_t codec; CFStringRef id, name; } decoders[] = {
+		{ 'avc1', CFSTR("org.scion.videodecoder.avc.exynos-mfc"), CFSTR("H.264 (Exynos MFC)") },
+		{ 'hvc1', CFSTR("org.scion.videodecoder.hevc.exynos-mfc"), CFSTR("HEVC (Exynos MFC)") },
+	};
+	OSStatus status[2];
+
+	for (unsigned i = 0; i < 2; i++) {
+		const void *values[] = { decoders[i].id, decoders[i].name, kCFBooleanTrue };
+		CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+
+		status[i] = VTRegisterVideoDecoderWithInfo_(decoders[i].codec, info, create);
+		CFRelease(info);
+	}
+	say("the Exynos MFC's decoders registered for 'avc1' (%d) and 'hvc1' (%d); the software decoders stay behind them", (int)status[0],
+	    (int)status[1]);
+}
+
+__attribute__((constructor))
+static void
+mfc27_init(void)
+{
+	const char *name = getprogname();
+
+	if (name == NULL || strcmp(name, PROGRAM) != 0) {
+		return;
+	}
+	if (!kernel_has_mfc()) {
+		say("in %s: the kernel's video codec block is off (no " HAKIOS_MFC_DEV "): nothing registered, video is decoded as it was", name);
+		return;
+	}
+	mfc27_register();
+}

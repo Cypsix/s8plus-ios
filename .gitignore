@@ -170,6 +170,8 @@ tools/ios27/fullroot/warm-m2v/
 !/.claude/skills/iosonand-tracker/SKILL.md
 !/devices/dreamlte/
 !/devices/dream2lte/
+# the S8+'s iOS 27 work (no Apple files, no vendor firmware)
+!/ios27/
 .env
 .env.*
 cli.mjs
