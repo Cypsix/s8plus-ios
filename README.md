@@ -2,7 +2,7 @@
 
 A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**, running on a real phone. Two versions:
 
-- **iOS 27** (24B156): in active development
+- **iOS 27.2.1** (24B156): in active development
 - **iOS 16.5** (20F66): **discontinued**. It stays here as it is and gets no more updates or fixes.
 
 **Only for the Galaxy S8+ (SM-G955F).** Do not flash it on any other phone.
@@ -15,13 +15,16 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 
 ## What works (one SM-G955F, December 2026)
 
-| Area | iOS 16.5 (discontinued) | iOS 27 |
+| Area | iOS 16.5 (discontinued) | iOS 27.2.1 |
 |---|---|---|
 | **Home screen, gestures** | **Works** | **Works** |
 | **CPU** | **Works**, 8 cores | **Works**, 8 cores |
 | **Stability** | – | **Mostly stable**: crashes very rarely, for example when the front camera stays open for too long |
 | **Touch, keys** | **Works** | **Works** |
 | **GPU (Mali-G71)** | **Works** (Mesa Panfrost) | **Works** (Metal) |
+| **iOS keyboard** | – | **Works** |
+| **Battery** | – | **Works**: percentage, state and USB connection are shown |
+| **Heat** | – | **Fine** |
 | **Wi-Fi, Bluetooth** | **Works**, Bluetooth audio too | **Works** |
 | **Speaker** | **Works**; the earpiece plays along, quietly | **Works** |
 | **Vibration, flashlight** | **Works** | **Works** |
@@ -32,6 +35,9 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 | **Video recording** | **Partial**: saving takes very long | not tested |
 | **Microphone** | **Broken**: loud hiss | **Broken**: loud hiss |
 | **Power off** | **Broken**: hold Power + Volume Down to restart | **Works** |
+| **Calls, SMS, mobile data, hotspot** | – | **Do not work** |
+| **Apple Account, App Store, other Apple services** | – | **Do not work** |
+| **Passcode, Face ID, Wallet** | – | **Do not work** |
 | **Rear camera** | **Broken**: no picture, [what was tried](devices/dream2lte/README.md#the-rear-camera-what-was-done-and-tried) | **Broken** |
 
 ## Made for the S8+
