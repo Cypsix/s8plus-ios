@@ -28,7 +28,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 | **Wi-Fi, Bluetooth** | **Works**, Bluetooth audio too | **Works** |
 | **Speaker** | **Works**; the earpiece plays along, quietly | **Works** |
 | **Vibration, flashlight** | **Works** | **Works** |
-| **Sensors** | **Works**: rotation | **Works**: rotation and compass; the proximity sensor is not done yet |
+| **Sensors** | **Works**: rotation | **Partial**: rotation, compass and light sensor work; the proximity sensor is not done yet |
 | **Screen brightness** | – | **Works**, automatic brightness too |
 | **Video playback** | – | **Works**, smooth, with the phone's own video decoder |
 | **Front camera** | **Works** | **Works** |
