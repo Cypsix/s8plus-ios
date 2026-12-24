@@ -19,6 +19,7 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 |---|---|---|
 | **Home screen, gestures** | **Works** | **Works** |
 | **CPU** | **Works**, 8 cores | **Works**, 8 cores |
+| **Stability** | – | **Mostly stable**: crashes very rarely, for example when the front camera stays open for too long |
 | **Touch, keys** | **Works** | **Works** |
 | **GPU (Mali-G71)** | **Works** (Mesa Panfrost) | **Works** (Metal) |
 | **Wi-Fi, Bluetooth** | **Works**, Bluetooth audio too | **Works** |
