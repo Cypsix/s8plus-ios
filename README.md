@@ -29,8 +29,8 @@ A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**,
 | **Video playback** | – | **Partial**: hardware decoder runs, not smooth yet |
 | **Front camera** | **Works** | **Works** |
 | **Video recording** | **Partial**: saving takes very long | not tested |
-| **Microphone** | **Broken**: loud hiss | **Partial**: poor quality |
-| **Power off** | **Broken**: hold Power + Volume Down to restart | not tested |
+| **Microphone** | **Broken**: loud hiss | **Broken**: loud hiss |
+| **Power off** | **Broken**: hold Power + Volume Down to restart | **Works** |
 | **Rear camera** | **Broken**: no picture, [what was tried](devices/dream2lte/README.md#the-rear-camera-what-was-done-and-tried) | **Broken** |
 
 ## Made for the S8+
