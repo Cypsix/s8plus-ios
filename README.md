@@ -1,33 +1,37 @@
-# iOS 16.5 on the Galaxy S8+ (`dream2lte` / SM-G955F)
+# iOS on the Galaxy S8+ (`dream2lte` / SM-G955F)
 
-An iOS 16.5 (20F66) port for the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**. It runs on a real phone:
-home screen, touch, GPU, Wi-Fi, Bluetooth, sound and the front camera.
+A port of iOS to the **Samsung Galaxy S8+ (`SM-G955F`, Exynos 8895, Mali-G71)**, running on a real phone. Two versions:
+
+- **iOS 16.5** (20F66)
+- **iOS 27** (24B156), still being worked on
 
 **Only for the Galaxy S8+ (SM-G955F).** Do not flash it on any other phone.
 
-- **Full S8+ page (what works, limits, how it is built):** [devices/dream2lte/README.md](devices/dream2lte/README.md)
-- **Not a ready-made download.** You need your own iPhone X iOS 16.5 IPSW. Samsung's Wi-Fi and sensor firmware is
-  downloaded for you by `devices/dream2lte/get-firmware.sh`; neither it nor anything of Apple's is stored in here. This published tree has not been built and flashed in exactly this form yet.
-- **iOS 27 on the S8+ is being worked on:** sources and state in [ios27/README.md](ios27/README.md). Not a release.
+- **Not a ready-made download.** You need your own IPSW from Apple: iPhone X for iOS 16.5, iPhone 11 for iOS 27. Nothing of
+  Apple's and no Samsung or Broadcom firmware is stored in here. For iOS 16.5, `devices/dream2lte/get-firmware.sh` downloads the
+  Wi-Fi and sensor firmware for you.
 - **It replaces Android** and erases USERDATA. Back up BOOT, SYSTEM and EFS in TWRP first.
+- **The published sources have not been built and flashed in exactly this form.** iOS 27 has no installer yet.
 
-## Galaxy S8+ status (one SM-G955F, December 2026)
+## What works (one SM-G955F, December 2026)
 
-| Area | State | Details |
+| Area | iOS 16.5 | iOS 27 |
 |---|---|---|
-| **Home screen, gestures** | **Works** | settings and files survive a reboot (USERDATA) |
-| **CPU** | **Works** | 8 cores |
-| **Touch, keys** | **Works** | a new driver for the S8+'s STM FTS8CD56 (`hakios.stm_fts.c`) |
-| **GPU (Mali-G71)** | **Works** | Mesa Panfrost |
-| **Wi-Fi, Bluetooth** | **Works** | Bluetooth audio too |
-| **Speaker** | **Works** | the earpiece plays media along with it, quietly |
-| **Vibration, flashlight** | **Works** | 4 flashlight levels |
-| **Rotation sensors** | **Works** | run `devices/dream2lte/get-firmware.sh` once before building |
-| **Front camera** | **Works** | opens instantly and runs smoothly (1632x1224) |
-| **Video recording** | **Partial** | records, but a recorded video takes a very long time to save |
-| **Microphone** | **Broken** | records a loud hiss that keeps growing; a voice cannot be heard over it |
-| **Power off** | **Broken** | the slider does not turn the phone off: it hangs on the frozen SpringBoard loading screen. Hold Power + Volume Down to restart it |
-| **Rear camera** | **Broken** | no picture. The sensor and its companion chip answer and the firmware loads, but it starts only some of the time and no frame has come through: [what was tried](devices/dream2lte/README.md#the-rear-camera-what-was-done-and-tried) |
+| **Home screen, gestures** | **Works** | **Works**; a few app icons are drawn wrong |
+| **CPU** | **Works**, 8 cores | **Works**, 8 cores |
+| **Touch, keys** | **Works** | **Works** |
+| **GPU (Mali-G71)** | **Works** (Mesa Panfrost) | **Works** (Metal) |
+| **Wi-Fi, Bluetooth** | **Works**, Bluetooth audio too | **Works** |
+| **Speaker** | **Works**; the earpiece plays along, quietly | **Works** |
+| **Vibration, flashlight** | **Works** | **Works** |
+| **Rotation sensors** | **Works** | **Works** |
+| **Screen brightness** | – | **Works**; no automatic brightness |
+| **Video playback** | – | **Partial**: hardware decoder runs, not smooth yet |
+| **Front camera** | **Works** | **Works** |
+| **Video recording** | **Partial**: saving takes very long | not tested |
+| **Microphone** | **Broken**: loud hiss | **Partial**: poor quality |
+| **Power off** | **Broken**: hold Power + Volume Down to restart | not tested |
+| **Rear camera** | **Broken**: no picture, [what was tried](devices/dream2lte/README.md#the-rear-camera-what-was-done-and-tried) | **Broken** |
 
 ## Made for the S8+
 
@@ -38,7 +42,29 @@ home screen, touch, GPU, Wi-Fi, Bluetooth, sound and the front camera.
 - the sensor hub's power-up on this phone, and the screen's frame timing;
 - the lighter front camera mode, and the unfinished rear camera driver.
 
-Details and build notes: [devices/dream2lte/README.md](devices/dream2lte/README.md).
+For iOS 27 also:
+
+- the instructions iOS 27 needs and these processor cores lack (ARMv8.1 atomics, half precision, RDM), done in software;
+- the Metal driver's changes for the Mali-G71, and the phone's own video decoder;
+- libraries for SpringBoard, the window server, sound, brightness and Bluetooth.
+
+## Where things are
+
+**iOS 16.5** is the repository itself: [devices/dream2lte/README.md](devices/dream2lte/README.md) has the details and build notes.
+
+**iOS 27** is in [ios27/](ios27):
+
+- `kernel/s8plus-ios27.patch`: the kernel changes, against commit `2a41aed742c45c82178c116e86ff37c5712c1c37` of
+  [Scion-Project/xnu](https://github.com/Scion-Project/xnu).
+- `kernel/drivers/`: driver files that differ from [scion-kernel](https://github.com/Scion-Project/scion-kernel) `7b94c047`. Copy
+  the rest with that repository's `profiles/ios-27.copy`, then these over them.
+- `userland/`: the libraries put into iOS's programs, and their settings in `extra/`.
+- `metal/`: the Metal driver's changes and build. `driver27.py` is untested and not used.
+- `tools/`: writing a build to the phone, reading its log, looking things up in the system's code.
+
+The iOS 27 build scripts have one machine's folders in them and need adapting. You have to supply
+`hakios.exynos8895_acpm_dvfs_fw.h` (from `exynos8895_acpm_dvfs.fw.ihex` in Samsung's 8895 kernel source) and the phone's own Wi-Fi,
+Bluetooth and sensor hub files. A few small changes to the system's own files are not published yet.
 
 ## Documentation and licences
 
@@ -46,7 +72,8 @@ The shared kernel's documentation is in [docs/](docs/index.md). It is general, n
 this phone use the S8+ page above.
 
 Licences: [LICENSE](LICENSE), [LICENSING.md](LICENSING.md), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md),
-[NOTICE](NOTICE), [LEGAL.md](LEGAL.md). This is an experiment and is not affiliated with Apple or Samsung.
+[NOTICE](NOTICE), [LEGAL.md](LEGAL.md). For `ios27/userland/`: its own
+[LICENSE.hakios](ios27/userland/LICENSE.hakios) and each file's header. This is an experiment and is not affiliated with Apple or Samsung.
 
 ## Credits
 
